@@ -9,7 +9,7 @@
 
 # Verifiable inference on EmpirioLabs AI
 
-Check which model answered and that EmpirioLabs served it, for the models EmpirioLabs runs on GPU infrastructure it manages.
+Check which model answered and that EmpirioLabs served it, for the models EmpirioLabs runs on GPU infrastructure it manages, and verify the signed results of EmpirioLabs' own fingerprint checks and prompt privacy test.
 
 <p>
   <a href="https://docs.empiriolabs.ai/verifiable-inference"><img alt="Documentation" src="https://img.shields.io/badge/Docs-Verifiable%20inference-0a66c2?style=flat-square"></a>
@@ -19,7 +19,7 @@ Check which model answered and that EmpirioLabs served it, for the models Empiri
 
 </div>
 
-Two checks, each a single Python file that needs nothing beyond Python itself:
+Two checks that need nothing beyond Python itself (a video check also needs ffmpeg). Run them from a clone of this repository:
 
 - **Check a response.** Successful answers from Native Inference models come with a receipt signed by EmpirioLabs (the exceptions are under [What the checks cover](#what-the-checks-cover)): chat, completions, Responses, Messages and Gemini requests, transcription, decisions, OCR, and image, video, audio, speech and 3D generation. `check_receipt.py` confirms the signature and that the receipt covers your exact request and response, and any generated file you downloaded.
 - **Check a model.** `check_model.py` asks the live API a fixed list of questions and compares the answers with the model's fingerprint, made once from its public weights (for three speech and music models, recorded from the model we serve). It takes a few minutes at most and you don't run any model yourself.
@@ -109,7 +109,7 @@ You can run the same test yourself. Put a canary token, a link or key that alert
 
 ## Signed results
 
-EmpirioLabs publishes the latest results of its own checks of every Native Inference model at https://api.empiriolabs.ai/v1/verification (no API key needed), signed with the same key as every receipt. For each model: the result of its last completed check against its fingerprint (`matches`, `does not match`, or `not checked` when that check was not conclusive or a model checked daily has had no completed check for 50 hours), the date of that check, whether every answer of that check was signed, and whether the model is checked daily or on request. Chat models are also checked at random times with questions that are not published. For the privacy test: the models it covers, whether it is running, and how many of its test links have ever been opened.
+EmpirioLabs publishes the latest results of its own checks of every Native Inference model at https://api.empiriolabs.ai/v1/verification (no API key needed), signed with the same key as every receipt. For each model: the result of its latest conclusive check against its fingerprint (`matches` or `does not match`, or `not checked` when there is none or a model checked daily has had none for 50 hours), the date of the check shown, whether every answer of that check was signed, and whether the model is checked daily or on request. Chat models are also checked at random times with questions that are not published. For the privacy test: the models it covers, whether it is running, how many of its test links have been recorded as opened, and whether that count is a minimum.
 
 `python check_receipt.py statement` fetches the results, checks the signature and says when they were issued; `--file statement.json` checks results you saved, and `--max-age 26` fails results issued more than 26 hours ago. The signature covers the statement without `signature`, written as JSON with sorted keys and no spaces, as for a receipt.
 
