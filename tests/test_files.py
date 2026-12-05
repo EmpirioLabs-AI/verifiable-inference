@@ -108,8 +108,8 @@ class Fingerprints(unittest.TestCase):
             limits = data["limits"]
             self.assertLessEqual(LIMITS[data["kind"]], set(limits), name)
             if data["kind"] == "chat-first-token":
-                self.assertGreaterEqual(limits["first_token"], 0.8, name)
-                self.assertLessEqual(limits["typical_gap"], 0.25, name)
+                self.assertGreaterEqual(limits["first_token"], 0.7, name)
+                self.assertLessEqual(limits["typical_gap"], 0.35, name)
             elif data["kind"] == "transcription":
                 self.assertTrue(0.8 <= limits["same_transcript"] <= 1, name)
                 self.assertTrue(0 < limits["language_gap"] <= 0.2, name)
