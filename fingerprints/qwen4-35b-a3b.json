@@ -1,8 +1,8 @@
 {
   "kind": "chat-first-token",
   "model": "qwen4-35b-a3b",
-  "weights": "local-inference-lab/Qwen4-35B-A3B-NVFP4",
-  "revision": "42496ec4a707b56858943534cf3cd5b5aab93f15",
+  "weights": "empiriolabsai/Qwen4-35B-A3B-NVFP4",
+  "revision": "49daaa4ab7e31807baa687a7656ae2ee88c3a361",
   "weight_files_sha256": {
     "model-00001-of-00007.safetensors": "4eca2f7cb816a09282167ae5710d6bd6d955b06f01ac2e00a564ca18ee37bd9b",
     "model-00002-of-00007.safetensors": "3e5c73b7371c82f9e5b3859855b0562085ce3068480e43cf00fc1f09df4c528f",
