@@ -3,6 +3,10 @@
 "model": "qwen3-6-35b-a3b",
 "weights": "EschaLabs/Qwen3.6-35B-A3B-Escha-W2",
 "revision": "6072a54913552616b64599c30f5e8a3c8fecad9c",
+"mirror": {
+"repo": "empiriolabsai/Qwen3.6-35B-A3B-Escha-W2",
+"revision": "e3a41aa3f2d20279d470fcdb9c13c8fe775463d5"
+},
 "weight_files_sha256": {
 "model-00001-of-00003.safetensors": "c7e39d727094a68e0ceed6beccd3fbab028570dd1e0ff97f6e182639e18ef466",
 "model-00002-of-00003.safetensors": "78af47edbb6fae23d352c630b1007ae5b77e1a04692d567290f469ada73419a6",

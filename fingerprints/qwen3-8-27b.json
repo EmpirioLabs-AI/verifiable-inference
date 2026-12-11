@@ -3,6 +3,10 @@
 "model": "qwen3-8-27b",
 "weights": "Inferact/Qwen3.8-27B-NVFP4",
 "revision": "6128240ebaf4eaa7bad2b3d1c72c37d677c5f462",
+"mirror": {
+"repo": "empiriolabsai/Qwen3.8-27B-NVFP4",
+"revision": "983ef811b47bd9dc3405b1d372b9332e9371dd48"
+},
 "weight_files_sha256": {
 "model-00001-of-00006.safetensors": "4b71c5d9d5027c88d1df9f53b93ad77b8d5e428d5d6f75ae42063704d94930b9",
 "model-00002-of-00006.safetensors": "d0ceb042ef003ec63e00203823eb70d4815c9fc0430ba04a5442b6b8bde19093",

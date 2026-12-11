@@ -5,7 +5,8 @@
 
 The table sits between the two marker comments in README.md and is derived from the fingerprint files only, so a
 fingerprint added, changed or removed shows in the README in the same commit or CI fails. A fingerprint of a kind
-this script does not name stops it with an error.
+this script does not name stops it with an error. A fingerprint's mirror, when it names one, is listed beside the
+weights it copies.
 """
 import json
 import os
@@ -20,8 +21,13 @@ KINDS = {"chat-first-token": "Chat", "transcription": "Transcription", "decision
          "ocr": "OCR", "audio": "Audio", "video": "Video", "mesh": "3D"}
 
 
+def tree(repository, revision):
+    """A link to a repository's files at one commit, and the commit's first 12 characters."""
+    return "[%s](https://huggingface.co/%s/tree/%s)" % (repository, repository, revision), "`%s`" % revision[:12]
+
+
 def table():
-    lines = ["| Model ID | Kind | Public weights | Revision | Made |", "| --- | --- | --- | --- | --- |"]
+    lines = ["| Model ID | Kind | Public weights | Revision | Mirror | Made |", "| --- | --- | --- | --- | --- | --- |"]
     for name in sorted(os.listdir(FINGERPRINTS)):
         if not name.endswith(".json"):
             continue
@@ -30,10 +36,11 @@ def table():
         kind = data.get("kind", "chat-first-token")
         if kind not in KINDS:
             raise SystemExit("fingerprints/%s: kind %r has no name in the README table" % (name, kind))
-        weights = data["weights"]
-        lines.append("| [`%s`](fingerprints/%s) | %s | [%s](https://huggingface.co/%s/tree/%s) | `%s` | %s |" % (
-            data["model"], name, KINDS[kind], weights, weights, data["revision"], data["revision"][:12],
-            data["made_at"][:10]))
+        weights, revision = tree(data["weights"], data["revision"])
+        mirror = data.get("mirror")
+        copy = "%s %s" % tree(mirror["repo"], mirror["revision"]) if mirror else ""
+        lines.append("| [`%s`](fingerprints/%s) | %s | %s | %s | %s | %s |" % (
+            data["model"], name, KINDS[kind], weights, revision, copy, data["made_at"][:10]))
     return "\n".join(lines)
 
 

@@ -1,6 +1,7 @@
 """Offline tests of the published files: every fingerprint names public weights exactly and holds only what its kind's
-check needs, the clips beside a transcription fingerprint are the files it records, the key list is consistent, and
-the README lists every fingerprint. Run with: python -m unittest discover -s tests"""
+check needs, a mirror is a public copy under empiriolabsai at an exact revision, the clips beside a transcription
+fingerprint are the files it records, the key list is consistent, and the README lists every fingerprint. Run with:
+python -m unittest discover -s tests"""
 import base64
 import hashlib
 import json
@@ -36,6 +37,9 @@ REQUIRED = {
     "video": COMMON | {"request", "probes"},
     "mesh": COMMON | {"request", "probes"},
 }
+# Optional in every kind: a public copy of the weight files under empiriolabsai, at its own exact revision.
+OPTIONAL = {"mirror"}
+MIRROR_OWNER = "empiriolabsai"
 LIMITS = {
     "chat-first-token": {"typical_gap", "first_token"},
     "transcription": {"same_transcript", "language_gap", "logprob_gap"},
@@ -90,7 +94,7 @@ class Fingerprints(unittest.TestCase):
     def test_each_file_names_public_weights_exactly_and_nothing_else(self):
         for name, data in files():
             kind = data["kind"]
-            self.assertLessEqual(set(data), FIELDS[kind], name)
+            self.assertLessEqual(set(data), FIELDS[kind] | OPTIONAL, name)
             self.assertLessEqual(REQUIRED[kind], set(data), name)
             self.assertEqual(name, data["model"] + ".json")
             self.assertRegex(data["model"], MODEL_ID)
@@ -102,6 +106,18 @@ class Fingerprints(unittest.TestCase):
             for file_name, digest in data["weight_files_sha256"].items():
                 self.assertTrue(file_name.endswith(WEIGHT_SUFFIXES), (name, file_name))
                 self.assertRegex(digest, HEX64)
+
+    def test_a_mirror_names_a_public_copy_under_empiriolabsai_at_an_exact_revision(self):
+        for name, data in files():
+            if "mirror" not in data:
+                continue
+            mirror = data["mirror"]
+            self.assertIsInstance(mirror, dict, name)
+            self.assertEqual(set(mirror), {"repo", "revision"}, name)
+            self.assertRegex(mirror["repo"], REPOSITORY)
+            self.assertEqual(mirror["repo"].split("/", 1)[0], MIRROR_OWNER, name)
+            self.assertNotEqual(mirror["repo"], data["weights"], name)
+            self.assertRegex(mirror["revision"], HEX40)
 
     def test_each_limit_is_stated_and_not_loose(self):
         for name, data in files():

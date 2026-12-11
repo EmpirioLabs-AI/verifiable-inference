@@ -3,6 +3,10 @@
 "model": "qwen3-5-4b",
 "weights": "Qwen/Qwen3.5-4B",
 "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+"mirror": {
+"repo": "empiriolabsai/Qwen3.5-4B",
+"revision": "19967cc93c89dd7f3b5d5f0e600da3315a8719ea"
+},
 "weight_files_sha256": {
 "model.safetensors-00001-of-00002.safetensors": "26a93f066e1916adb13453dae5a0c707c0fbc71299ed98779571a907b8e74c61",
 "model.safetensors-00002-of-00002.safetensors": "cb544bd9bfae93dc59b0f22b292f5933573854a7f9b97835c67060d7d910e188"

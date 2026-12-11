@@ -3,6 +3,10 @@
 "model": "gemma-4-26b-a4b",
 "weights": "nvidia/Gemma-4-26B-A4B-NVFP4",
 "revision": "a19cfe00be84568a6867111c9a68c9c44fdcffe6",
+"mirror": {
+"repo": "empiriolabsai/Gemma-4-26B-A4B-NVFP4",
+"revision": "7e10d0aec91f2f8e0675dcb0d98a0e145ed5a06f"
+},
 "weight_files_sha256": {
 "model-00001-of-00002.safetensors": "b5df31122600666617b05f9be2015552cd2edff401e86b1d99b9127efdc6d819",
 "model-00002-of-00002.safetensors": "ff11061ebf57327af4f1993ff758b0859d7746b0c03ca1b17ded7dec30410962"

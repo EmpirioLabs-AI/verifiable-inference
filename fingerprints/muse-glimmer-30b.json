@@ -3,6 +3,10 @@
 "model": "muse-glimmer-30b",
 "weights": "RadixArk/Muse-Glimmer-NVFP4",
 "revision": "3f7428bda949d17f478e89b920374d622a4b9bb0",
+"mirror": {
+"repo": "empiriolabsai/Muse-Glimmer-NVFP4",
+"revision": "c665a0b9ed92e2a0926233fac306a90984a0a83d"
+},
 "weight_files_sha256": {
 "model-00001-of-00005.safetensors": "7f2de92688887833ac718aca71fb2ef3b53e9501af3001bf8784e09769938055",
 "model-00002-of-00005.safetensors": "2b4007bbb6618217d5fd304f0639b1dd9f77bbf3f884a698846f05ae91ac6f4f",

@@ -10,6 +10,9 @@ transcription and decision kinds.
         --out mine.json
     python make_fingerprint.py compare fingerprints/qwen3-5-9b.json mine.json
 
+`--mirror empiriolabsai/<name>@<commit>` makes it from a public copy of the same weight files under empiriolabsai
+and records both: the weights and revision it credits, and the mirror it was made from.
+
 `make` runs the public weights once per question with the model's own chat template and records the 20 most likely
 first answer tokens. A checkpoint that the plain transformers code cannot run is made the same way with any stock
 open-source inference server at its defaults; the fingerprint says which way it was made. Two honest ways of running
@@ -19,11 +22,25 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 import time
 
 TOP = 20
 SYSTEM = "You are a helpful assistant."
+MIRROR_OWNER = "empiriolabsai"
+REPOSITORY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*/[A-Za-z0-9][A-Za-z0-9_.-]*$")
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+
+
+def mirror_of(text, weights):
+    """--mirror empiriolabsai/<name>@<commit>: a public copy of the weights under empiriolabsai, at an exact commit."""
+    repo, _, revision = text.partition("@")
+    if not (REPOSITORY.match(repo) and repo.split("/", 1)[0] == MIRROR_OWNER and repo != weights
+            and HEX40.match(revision)):
+        raise SystemExit("--mirror is a repository under %s/ other than the weights, and its 40-character commit: "
+                         "%s/<name>@<commit>" % (MIRROR_OWNER, MIRROR_OWNER))
+    return {"repo": repo, "revision": revision}
 
 
 def make(args):
@@ -32,12 +49,18 @@ def make(args):
     from transformers import AutoConfig, AutoTokenizer
 
     questions = json.load(open(args.questions, encoding="utf-8")) if args.questions else default_questions()
-    source = {"revision": args.revision} if args.revision and not os.path.isdir(args.weights) else {}
-    tokenizer = AutoTokenizer.from_pretrained(args.weights, **source)
-    config = AutoConfig.from_pretrained(args.weights, **source)
+    mirror = mirror_of(args.mirror, args.name or args.weights) if args.mirror else None
+    if mirror and not args.revision:
+        raise SystemExit("--mirror needs --revision, the commit of the weights the mirror copies")
+    # With a mirror, the weights come from it: the same files the credited revision holds.
+    weights, revision = ((mirror["repo"], mirror["revision"]) if mirror and not os.path.isdir(args.weights)
+                         else (args.weights, args.revision))
+    source = {"revision": revision} if revision and not os.path.isdir(weights) else {}
+    tokenizer = AutoTokenizer.from_pretrained(weights, **source)
+    config = AutoConfig.from_pretrained(weights, **source)
     device = "cuda" if args.device == "cuda" or (args.device == "auto" and torch.cuda.is_available()) else "cpu"
     model = getattr(transformers, config.architectures[0]).from_pretrained(
-        args.weights, dtype=torch.bfloat16 if (args.half or device == "cuda") else torch.float32, **source)
+        weights, dtype=torch.bfloat16 if (args.half or device == "cuda") else torch.float32, **source)
     model.to(device)
     model.eval()
     rows = []
@@ -51,10 +74,10 @@ def make(args):
         best = torch.topk(torch.log_softmax(logits, dim=-1), TOP)
         rows.append({"question": question, "prompt_tokens": len(ids),
                      "top": [[tokenizer.decode([int(i)]), round(float(v), 4)] for v, i in zip(best.values, best.indices)]})
-    folder = args.weights
+    folder = weights
     if not os.path.isdir(folder):
         from huggingface_hub import snapshot_download
-        folder = snapshot_download(args.weights, revision=args.revision or None, allow_patterns=["*.safetensors"])
+        folder = snapshot_download(weights, revision=revision or None, allow_patterns=["*.safetensors"])
     files = {}
     for name in sorted(os.listdir(folder)):
         if name.endswith(".safetensors"):
@@ -64,7 +87,8 @@ def make(args):
                     digest.update(chunk)
             files[name] = digest.hexdigest()
     fingerprint = {"kind": "chat-first-token", "model": args.model, "weights": args.name or args.weights,
-                   "revision": args.revision, "weight_files_sha256": files, "system": SYSTEM,
+                   "revision": args.revision, **({"mirror": mirror} if mirror else {}),
+                   "weight_files_sha256": files, "system": SYSTEM,
                    "made_with": "plain transformers code on %s" % device,
                    "limits": dict({"typical_gap": args.limit_gap, "first_token": 0.8},
                                   **({"tail_gap": args.tail_gap} if args.tail_gap is not None else {})),
@@ -114,6 +138,8 @@ def main(argv=None):
     m.add_argument("--revision", default="", help="the repository commit the fingerprint is made from")
     m.add_argument("--model", required=True, help="the model ID on EmpirioLabs AI")
     m.add_argument("--name", default="", help="the public repository name to record, when --weights is a folder")
+    m.add_argument("--mirror", default="", help="make it from this public copy of the same files and record it: "
+                                                "empiriolabsai/<name>@<commit>")
     m.add_argument("--out", required=True)
     m.add_argument("--questions", default="", help="a JSON list of questions (default: the questions of our fingerprints)")
     m.add_argument("--half", action="store_true", help="run in bfloat16 (always on a GPU)")
