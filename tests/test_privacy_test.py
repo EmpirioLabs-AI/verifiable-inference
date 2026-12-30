@@ -418,6 +418,11 @@ class Command(Case):
     def test_only_code_a_run_uses_counts_as_changed(self):
         clone = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, clone, True)
+        # In a git hook these variables name the repository the hook runs for, and git would work on that one.
+        outside = dict((name, value) for name, value in os.environ.items() if not name.startswith("GIT_"))
+        environment = mock.patch.dict(os.environ, outside, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
 
         def git(*args):
             return subprocess.run(["git", "-C", clone, "-c", "user.name=x", "-c", "user.email=x@example.com", *args],
@@ -480,6 +485,7 @@ class Command(Case):
         self.assertEqual(self.world.asked, [])
 
 
+@unittest.skipUnless(os.path.exists(os.path.join(rc.HERE, *pt.WORKFLOW.split("/"))), "a copy without the workflow")
 class Published(unittest.TestCase):
     """What the workflow signs is what the README checks."""
 
