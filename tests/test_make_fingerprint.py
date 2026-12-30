@@ -31,7 +31,8 @@ MADE_AGAIN = {
 
 
 def text_of(*name):
-    with open(os.path.join(ROOT, *name), encoding="utf-8", newline="") as handle:
+    """A file as git stores it, whatever line endings a checkout gave it."""
+    with open(os.path.join(ROOT, *name), encoding="utf-8") as handle:
         return handle.read()
 
 
