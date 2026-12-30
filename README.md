@@ -78,7 +78,7 @@ Python 3.9 or later. A chat model check asks each of its 50 questions with one o
 
 Each file names the public repository, the exact revision and the SHA-256 of the model's weight files, and the settings a check needs to reproduce the answers. A chat file holds the questions with the 20 most likely first answer tokens and their log-probabilities. `make_fingerprint.py` makes a chat fingerprint again from the same public weights, and `make_fingerprint.py compare` reports how close two fingerprints are.
 
-**Made again by GitHub.** GitHub has made the fingerprints of `qwen3-5-4b`, `qwen3-5-9b` and `whisper-large-v3-turbo` again from their public weights on its own servers and signed that each one matches the file here. This command checks the signature and names the commit that ran:
+**Made again by GitHub.** GitHub has made the fingerprints of `qwen3-5-4b`, `qwen3-5-9b` and `whisper-large-v3-turbo` again from their public weights on its own servers and signed that each one matches the file here. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
 
 ```bash
 gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifiable-inference \
@@ -87,7 +87,7 @@ gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifia
   --deny-self-hosted-runners
 ```
 
-`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
+`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, after `pip install torch transformers huggingface_hub safetensors numpy soundfile`. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
 
 **Mirrors.** A file may also name a `mirror`: a public copy of the same weight files under [empiriolabsai](https://huggingface.co/empiriolabsai), at its own exact revision. Every weight file the fingerprint lists has the same SHA-256 in the mirror as in the public repository it credits, so the fingerprint holds for both, and the mirror still has the files where the original no longer serves that revision. The table lists each mirror beside the weights it copies. `make_fingerprint.py make --weights <original> --revision <commit> --mirror empiriolabsai/<name>@<commit>` makes a chat fingerprint from the mirror's files and records both.
 
