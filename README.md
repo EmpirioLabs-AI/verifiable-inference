@@ -109,7 +109,7 @@ To check a receipt you need the request body exactly as you sent it and the resp
 
 Every day, EmpirioLabs sends test requests to its Native Inference chat and decision models. Each one carries links only we know, so if anyone who handles a request opens one, we'd see it. The result is in the signed results below.
 
-**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. It runs once a day on GitHub's servers, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com):
+**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. It runs once a day on GitHub's servers, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com), signed in to any GitHub account:
 
 ```bash
 gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference \
