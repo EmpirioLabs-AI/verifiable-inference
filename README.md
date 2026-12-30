@@ -29,6 +29,7 @@ Two checks that need nothing beyond Python itself (a video check also needs ffmp
 | An answer came from EmpirioLabs, unchanged | Its [receipt](#receipts) | You, for any answer | EmpirioLabs, on every answer |
 | A model is the public model it's said to be | Its [fingerprint](#fingerprints) | You, at any time. GitHub, every day, for each chat and decision model | GitHub ([the daily check](#the-daily-check)) |
 | The weights each fingerprint names are public | The SHA-256 of every weight file on Hugging Face | GitHub, every day | GitHub ([the daily check](#the-daily-check)) |
+| A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub has done it for three models | GitHub, for those three ([fingerprints](#fingerprints)) |
 | Whether anyone opens a link inside a prompt | The [privacy test](#prompt-privacy) | You, with your own link. GitHub, every day | GitHub |
 | What EmpirioLabs' own checks found | The [signed results](#signed-results) | EmpirioLabs, every day | EmpirioLabs, with a copy in each daily check |
 
@@ -76,6 +77,17 @@ Python 3.9 or later. A chat model check asks each of its 50 questions with one o
 <!-- fingerprints:end -->
 
 Each file names the public repository, the exact revision and the SHA-256 of the model's weight files, and the settings a check needs to reproduce the answers. A chat file holds the questions with the 20 most likely first answer tokens and their log-probabilities. `make_fingerprint.py` makes a chat fingerprint again from the same public weights, and `make_fingerprint.py compare` reports how close two fingerprints are.
+
+**Made again by GitHub.** GitHub has made the fingerprints of `qwen3-5-4b`, `qwen3-5-9b` and `whisper-large-v3-turbo` again from their public weights on its own servers and signed that each one matches the file here. This command checks the signature and names the commit that ran:
+
+```bash
+gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifiable-inference \
+  --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/made-again.yml@refs/heads/main" \
+  --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1" \
+  --deny-self-hosted-runners
+```
+
+`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
 
 **Mirrors.** A file may also name a `mirror`: a public copy of the same weight files under [empiriolabsai](https://huggingface.co/empiriolabsai), at its own exact revision. Every weight file the fingerprint lists has the same SHA-256 in the mirror as in the public repository it credits, so the fingerprint holds for both, and the mirror still has the files where the original no longer serves that revision. The table lists each mirror beside the weights it copies. `make_fingerprint.py make --weights <original> --revision <commit> --mirror empiriolabsai/<name>@<commit>` makes a chat fingerprint from the mirror's files and records both.
 

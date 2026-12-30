@@ -1,0 +1,70 @@
+name: Fingerprint made again
+# Makes one model's fingerprint again from its public weights, on GitHub's
+# servers. When it matches the file published here, GitHub signs that for the
+# file as an artifact attestation: it names this workflow and the commit that
+# ran, and holds how close the two are. README.md, "Fingerprints", has the
+# command that checks it.
+#
+# Started by hand, once for each version of a file. The models are the ones
+# whose weights an ordinary GitHub server can run.
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: The model ID
+        required: true
+        type: choice
+        options:
+          - qwen3-5-4b
+          - qwen3-5-9b
+          - whisper-large-v3-turbo
+
+permissions: {}
+
+jobs:
+  # Holds no secret and cannot sign: it runs packages from other projects, each
+  # held to the SHA-256 in scripts/made-again-packages.txt.
+  make:
+    name: Make the fingerprint again
+    if: github.repository_owner == 'EmpirioLabs-AI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 340
+    outputs:
+      result: ${{ steps.make.outputs.result }}
+      sha256: ${{ steps.make.outputs.sha256 }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install the packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/packages"
+          "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+            --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt
+      - name: Make the fingerprint again and compare
+        id: make
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
+          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py again --model "$MODEL" --result result.json
+          echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(sha256sum "fingerprints/$MODEL.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign that it matches
+    needs: make
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write # the identity GitHub gives this run, which signs the result
+      attestations: write # keeps the signed result
+    steps:
+      - name: Sign that it matches
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: fingerprints/${{ inputs.model }}.json
+          subject-digest: sha256:${{ needs.make.outputs.sha256 }}
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1
+          predicate: ${{ needs.make.outputs.result }}
