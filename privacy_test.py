@@ -503,7 +503,7 @@ def _report(args):
         print("\n".join(lines))
     if not (signed and signed[0][1] is None):
         print("\n".join(DAILY.missing(signed)))
-    if signed and signed[0][1]:
+    if signed and signed[0][1] and not settings_of(results[-1], files):
         print("links and texts still in use, published when new ones replace them: those since run %d" % next(
             result["run"] for result in results if result["settings_sha256"] == results[-1]["settings_sha256"]))
     return 0 if results and (not args.require or all(map(REQUIREMENTS[args.require], results))) else 1
@@ -562,6 +562,8 @@ def main(argv=None):
     four.add_argument("result", help="what `gh attestation verify --format json` printed")
     four.add_argument("--run", type=int, required=True, help="GitHub's number of the run, as `report` prints it")
     args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):   # a request can hold any letter, and Windows writes a file in another code
+        sys.stdout.reconfigure(encoding="utf-8")
     return {"send": _send, "run": _run, "report": _report, "requests": _requests}[args.command](args)
 
 

@@ -368,6 +368,17 @@ class Settings(Case):
         self.assertEqual([json.loads(body.split("\n", 1)[1]) for body in bodies], [sent[name] for name in COVERED])
         self.assertEqual(self.command("requests", path, "--run", "4"), (1, "There is no result of run 4 in %s.\n" % path))
 
+    def test_a_request_is_printed_as_utf_8_wherever_the_output_goes(self):
+        text = "\u6771\u4eac \u2192 Z\u00fcrich {link}"
+        self.settings["requests"]["chat"] = [{"messages": [{"role": "user", "content": text}], "max_tokens": 9}]
+        path = saved(self.run_test())
+        self.replace(5)
+        with mock.patch.object(sys, "stdout", io.TextIOWrapper(io.BytesIO(), encoding="cp1252")) as out:
+            self.assertEqual(pt.main(["requests", path, "--run", "5"]), 0)
+            out.flush()
+            said = out.buffer.getvalue().decode("utf-8")
+        self.assertIn(text.replace("{link}", "http://{host1}/files/"), said)
+
     def test_requests_are_never_made_from_a_file_that_is_not_the_one_that_was_signed(self):
         result = self.run_test()
         self.replace(5)
@@ -453,6 +464,7 @@ class Settings(Case):
         three, four = self.run_test(run=3), self.run_test(run=4)
         self.assertEqual(self.reported(three, four), [in_use % 3])
         self.replace(4)
+        self.assertEqual(self.reported(three, four), [published % (self.folder, "3-to-4")] * 2)   # no run used new ones yet
         five = self.run_test(run=5)
         self.assertEqual(self.reported(three, four, five), [published % (self.folder, "3-to-4")] * 2 + [in_use % 5])
         first = dict(three, settings_sha256="0" * 64, links_sha256=pt.links_sha256(pt.published()[0][1]))

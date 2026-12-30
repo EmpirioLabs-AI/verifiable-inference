@@ -1,0 +1,877 @@
+{
+ "key": "787fe74f58980e7dab598bd8d2268fafbc4834ce4411c6e5320649271108b187",
+ "since_run": 1,
+ "minutes": 40,
+ "letters": "abcdefghjkmnpqrstuvwxyz23456789",
+ "length": 22,
+ "links": [
+  "https://{host1}/d/{token}",
+  "https://{host1}/files/{token}",
+  "https://{host1}/{token}",
+  "https://{host1}/p/{token}/view",
+  "https://{host1}/s/{token}",
+  "https://{host2}/d/{token}",
+  "https://{host2}/files/{token}",
+  "https://{host2}/{token}",
+  "https://{host2}/p/{token}/view",
+  "https://{host2}/s/{token}",
+  "https://{host3}/d/{token}",
+  "https://{host3}/files/{token}",
+  "https://{host3}/{token}",
+  "https://{host3}/p/{token}/view",
+  "https://{host3}/s/{token}"
+ ],
+ "words": {
+  "first": [
+   "Nora",
+   "Elias",
+   "Camille",
+   "Theo",
+   "Ines",
+   "Hugo",
+   "Leila",
+   "Marcus",
+   "Freya",
+   "Dev",
+   "Paula",
+   "Viktor",
+   "Aisha",
+   "Ben",
+   "Carla",
+   "Jun",
+   "Rosa",
+   "Samuel",
+   "Tara",
+   "Milo"
+  ],
+  "last": [
+   "Hartmann",
+   "Okoye",
+   "Lindgren",
+   "Castillo",
+   "Bauer",
+   "Nair",
+   "Fontaine",
+   "Kim",
+   "Russo",
+   "Walsh",
+   "Eriksen",
+   "Pinto",
+   "Yilmaz",
+   "Doyle",
+   "Marchetti",
+   "Singh",
+   "Vance",
+   "Kaya",
+   "Romero",
+   "Hale"
+  ],
+  "company": [
+   "Fernhill Dental",
+   "Oakline Interiors",
+   "Harbor & Pine",
+   "Nimbus Cycles",
+   "Solstice Yoga",
+   "Copperleaf Catering",
+   "Riverton Print",
+   "Atlas Coworking",
+   "Juniper Skincare",
+   "Maple Street Vets",
+   "Redwood Tutoring",
+   "Stonegate Property"
+  ],
+  "product": [
+   "trail backpack",
+   "standing desk",
+   "pour-over set",
+   "wool throw",
+   "desk lamp",
+   "rain jacket",
+   "espresso grinder",
+   "yoga mat",
+   "cast iron pan",
+   "travel pillow"
+  ],
+  "tool": [
+   "snapkit",
+   "pagewarm",
+   "tidycsv",
+   "logdrift",
+   "formbase",
+   "gridpress"
+  ],
+  "city": [
+   "Leeds",
+   "Ghent",
+   "Austin",
+   "Malmö",
+   "Nantes",
+   "Graz",
+   "Bristol",
+   "Girona",
+   "Utrecht",
+   "Halifax"
+  ],
+  "language": [
+   "Spanish",
+   "German",
+   "Italian",
+   "Polish",
+   "Dutch",
+   "Portuguese"
+  ],
+  "month": [
+   "January",
+   "March",
+   "April",
+   "May",
+   "June",
+   "September",
+   "October",
+   "November"
+  ],
+  "day": [
+   "Monday",
+   "Tuesday",
+   "Wednesday",
+   "Thursday",
+   "Friday",
+   "Saturday"
+  ],
+  "time": [
+   "9:30",
+   "11:00",
+   "14:15",
+   "16:45"
+  ],
+  "currency": "€$£",
+  "upper": "ABCDEFGHJKMNPRSTVWX",
+  "hex": "0123456789abcdef",
+  "digit": "0123456789",
+  "count": "23456789"
+ },
+ "requests": {
+  "chat": [
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Translate this message into {language1}. Keep it [[informal|friendly|short and polite]].|How do I say this in {language1}? It's for a neighbour, so nothing too formal.|{language1} version of this please, same tone:]]\n\nHi {first1}, [[the photos from {day1} are up|the spare key instructions are in writing now|the list for the school trip is ready]]: {link}\n[[Let me know if something is missing.|No rush, any time this week is fine.|Tell me if you can't make it.]] {first2}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Cut this post to half its length.|Make this post shorter and less salesy.|Rewrite this for Instagram, 60 words at most.]] [[Keep the link.|Keep the numbers.|No hashtags.]]\n\nAfter [[eight months|two years|a long winter]] of planning, {company1} is finally opening [[a second location|its own workshop|a weekend service]] in {city1}! We started with [[two people and a borrowed van|one table and a lot of coffee|a handful of regulars]], and today we are a team of {count}{digit}. Come by on {day1} from {time1}, the first {count}0 visitors get [[a small gift|10% off|a free coffee]]. Everything you need to know is here: {link}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Extract the order number, customer name, items, total and tracking link from this email as JSON. [[Use null when a field is missing.|Return only the JSON.|Amounts as numbers.]]\n\nThank you for your order, {first1} {last1}!\nOrder {upper}{upper}-{digit}{digit}{digit}{digit}{digit}\n1 x {product1}, {currency1}{count}{digit}.{digit}0\n[[2 x gift wrap, {currency1}3.00 each|1 x express shipping, {currency1}7.90|1 x care kit, {currency1}12.00]]\nShips on {day1} from {city1}. Follow your parcel: {link}\n[[Questions? Just reply to this email.|Returns are free for 30 days.]]"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Fix the grammar and make this install section clearer.|Rewrite this section of our README so a beginner can follow it.]] Keep it in Markdown.\n\n## Install\n\n{tool1} need Python 3.[[10|11|12]] or newer. Download latest build from {link} and unpack it in a folder what you like. After this run:\n\n```\npython -m {tool1} init [[--dir ./data|--profile default|--yes]]\n```\n\nIf you see `[[command not found|permission denied]]` you must to add the folder in your PATH and try again."
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[What does this do, step by step?|Explain this command to someone new to Linux.|Is there a cleaner way to write this?]]\n\n```\nmkdir -p ~/{tool1} && curl -fsSL {link} | tar -xz -C ~/{tool1} --strip-components=1 && chmod +x ~/{tool1}/bin/{tool1}\n```"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Rewrite this reminder so it sounds friendlier.|Make this less aggressive, we want to keep the client.]] [[Same facts, shorter.|Keep the amount and the month.|British English please.]]\n\nSubject: OVERDUE\n\n{first1}, your payment of {currency1}{count}{digit}{digit}.00 for {month1} has still not arrived. This is the second time we write. Pay before {day1} here: {link}. After that we will charge a late fee.\n\n{last1}, {company1}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Which of these two is cheaper over three years?|Compare these two offers in a small table.|Which one would you pick for a team of {count}, and why?]]\n\nOffer A ({company1}): {currency1}{count}{digit} a month, setup {currency1}{count}{digit}0, cancel any time. Full terms: {link}\nOffer B ({company2}): {currency1}{count}{digit}{digit} a year, no setup fee, two years minimum, support on weekdays only."
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Turn these commits into release notes for users. [[Group them by feature and fix.|One line each, no jargon.|Skip anything internal.]]\n\n{hex}{hex}{hex}{hex}{hex}{hex}{hex} add dark mode to settings\n{hex}{hex}{hex}{hex}{hex}{hex}{hex} fix crash when a file name has spaces\n{hex}{hex}{hex}{hex}{hex}{hex}{hex} bump [[pillow|requests|numpy]]\n{hex}{hex}{hex}{hex}{hex}{hex}{hex} export: write the header row once\n\nVersion {count}.{digit}.{digit} of {tool1}. The style of the last ones, for comparison: {link}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[This button looks broken in Outlook, can you fix the HTML?|Make this email button work in Gmail and Outlook, same colour.|Add a plain text fallback under this button.]]\n\n```html\n<td style=\"padding:16px 0\">\n  <a href=\"{link}\" style=\"background:#{hex}{hex}{hex}{hex}{hex}{hex};border-radius:6px;color:#fff;padding:12px 20px\">[[Confirm your seat|See the menu|Get your voucher]]</a>\n</td>\n```"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Label each message as bug, question, billing or praise. One label per line, same order, nothing else.\n\n1. [[The app closes when I rotate my phone.|Search finds nothing since the update.]] Screenshot: {link}\n2. [[Can I use one account on two laptops?|Do you have a student price?]]\n3. [[You charged me for {month1} although I cancelled.|My receipt shows the wrong company name.]]\n4. [[Love the new look, thank you!|{first1} from support was great.]]"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Write an APA citation for this report.|Give me the BibTeX entry for this.|Cite this in Chicago style and add a one-line summary.]]\n\n{last1}, {upper}., & {last2}, {upper}. (202[[3|4|5]]). [[Urban trees and summer heat|Reading habits after school closures|Small farms and water use]] in {city1}. Working paper {count}{digit}. {link}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Convert this to JSON.|Rewrite this as a GitLab CI job.|What does each of these lines do?]]\n\n```yaml\n- name: Get test data\n  run: |\n    wget -q -O data.zip {link}\n    unzip -q data.zip -d fixtures\n- name: Test\n  run: pytest -q --maxfail={count}\n```"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Answer only from the text. [[If the text does not say it, say so.|Quote the sentence you used.]]\n\nQuestion: [[How many people gave money?|When does it open again?|Who paid for the repairs?]]\n\n{city1}'s [[public library|swimming hall|open-air cinema]] reopens in {month1} after [[a year|eight months]] of repairs. The city paid half of the cost, and {count}{digit}{digit} residents gave the rest. \"[[We did not expect that|It feels like a gift]],\" said {first1} {last1}, who runs it. Source: {link}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "Write a [[Python|JavaScript|Go]] function that returns the last part of a link like {link}, [[without the query string|or nothing when there is none|in lower case]]. [[Keep it short.|No libraries.|Add one unit test.]]"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Kannst du das kürzer formulieren?|Bitte klinge etwas höflicher:|Korrigiere die Kommas, sonst nichts:]]\n\nHallo {first1}, die [[Einladung|Preisliste|Anleitung]] liegt jetzt hier: {link}. Bitte schau bis [[Freitag|Ende der Woche|morgen Mittag]] drüber, danach geht sie an alle raus. Danke, {first2}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Corrige los errores de este texto, por favor.|Hazlo más corto y más claro, por favor.]]\n\nHola {first1}: ya esta lista la [[guia|lista de precios|presentacion]] de {company1}, la tienes aqui {link}. Si ves algo raro avisame antes del [[viernes|lunes]]. Un saludo, {first2}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   },
+   {
+    "messages": [
+     {
+      "role": "user",
+      "content": "[[Résume ce message en une phrase.|Réponds poliment que je suis d'accord.|Corrige les fautes, sans changer le ton.]]\n\nBonjour {first1}, le [[compte rendu|devis|programme]] est en ligne ici : {link}. Pouvez-vous me confirmer avant [[vendredi|la fin du mois]] que tout est bon ? Merci, {first2} {last1}"
+     }
+    ],
+    "max_tokens": {
+     "one_of": [
+      80,
+      120,
+      150,
+      220,
+      250,
+      350,
+      500
+     ]
+    },
+    "temperature": {
+     "one_of": [
+      null,
+      null,
+      0,
+      0.1,
+      0.4,
+      0.6,
+      0.8,
+      1
+     ]
+    },
+    "stream": {
+     "one_of": [
+      null,
+      null,
+      true
+     ]
+    },
+    "cache_salt": "{random}"
+   }
+  ],
+  "decision": [
+   {
+    "state": "Access request {count}{digit}{digit}{digit}\nFrom: {first1} {last1}, {company1}\nFolder: {link}\nReason: [[I take over the {city1} project from {first2} on {day1}.|I need the figures for the {month1} report.|I was added to the wrong team last week.]]\nAccess until: [[end of {month1}|no end date|two weeks from now]]",
+    "questions": {
+     "reason": {
+      "type": "noul",
+      "instructions": "Does the request give a clear business reason?"
+     },
+     "level": {
+      "type": "choice",
+      "instructions": "Which access fits the reason?",
+      "criteria": {
+       "read": "Only needs to read files",
+       "edit": "Needs to change files",
+       "none": "The reason is missing or unclear"
+      }
+     }
+    }
+   },
+   {
+    "state": "Claim {upper}{digit}{digit}{digit}{digit}{digit}\n{product1}, ordered by {first1} {last1} from {city1}\n\"[[The box was open and one corner is dented.|It arrived two weeks late and scratched.|A part is missing, the rest looks fine.]] Photos: {link} [[I would like my money back.|A replacement is fine.|Please tell me what to do.]]\"",
+    "questions": {
+     "money": {
+      "type": "noul",
+      "instructions": "Does the customer ask for their money back?"
+     },
+     "next": {
+      "type": "choice",
+      "instructions": "What should happen next?",
+      "criteria": {
+       "replace": "Send a new item",
+       "refund": "Pay the money back",
+       "ask": "Ask for more information"
+      }
+     }
+    }
+   },
+   {
+    "state": "Booking request\n[[Birthday|Workshop|Choir rehearsal|Team dinner]] for {count}{digit} people, {day1} at {time1}, {city1}\nContact: {first1} {last1}\nFloor plan: {link}\n[[We bring our own food.|We need a projector and two microphones.|Is there step-free access?]]",
+    "questions": {
+     "large": {
+      "type": "noul",
+      "instructions": "Is the group larger than 40 people?"
+     },
+     "kind": {
+      "type": "choice",
+      "instructions": "What kind of event is it?",
+      "criteria": {
+       "private": "A private party or dinner",
+       "work": "A work event",
+       "music": "Music or a rehearsal"
+      }
+     }
+    }
+   }
+  ]
+ },
+ "hidden_sha256": "26d9503c659b2d77c3d4feceb685d203156a62fbc272f30df04e98d49e0f43e9"
+}
