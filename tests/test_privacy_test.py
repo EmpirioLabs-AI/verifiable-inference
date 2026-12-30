@@ -546,6 +546,7 @@ class Published(unittest.TestCase):
                       self.readme)
         predicate_type = re.search(r"predicate-type: (\S+)", self.jobs["sign"]).group(1)
         self.assertIn('--predicate-type "%s"' % predicate_type, self.readme)
+        self.assertRegex(predicate_type, r"^https://[A-Za-z0-9./-]+$")   # GitHub gives no result of a type with # or _
 
     def test_the_job_that_holds_the_secrets_runs_no_action_and_no_other_job_holds_them(self):
         self.assertEqual(list(self.jobs), ["due", "test", "sign", "result"])

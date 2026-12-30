@@ -114,7 +114,7 @@ Every day, EmpirioLabs sends test requests to its Native Inference chat and deci
 ```bash
 gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference \
   --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/privacy-test.yml@refs/heads/main" \
-  --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference#prompt-privacy" \
+  --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/prompt-privacy/v1" \
   --deny-self-hosted-runners --limit 1000 --format json > results.json
 python privacy_test.py report results.json
 ```

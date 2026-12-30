@@ -14,7 +14,7 @@ on:
 
 permissions: {}
 
-# One run at a time, and a run that has sent requests is never cancelled.
+# One run at a time. A new run never cancels one that has started.
 concurrency:
   group: privacy-test
   cancel-in-progress: false
@@ -85,7 +85,7 @@ jobs:
         with:
           subject-name: privacy-test.txt
           subject-digest: sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482
-          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference#prompt-privacy
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/prompt-privacy/v1
           predicate: ${{ needs.test.outputs.result }}
 
   result:
