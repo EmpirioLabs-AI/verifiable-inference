@@ -28,6 +28,7 @@ Two checks that need nothing beyond Python itself (a video check also needs ffmp
 | --- | --- | --- | --- |
 | An answer came from EmpirioLabs, unchanged | Its [receipt](#receipts) | You, for any answer | EmpirioLabs, on every answer |
 | A model is the public model it's said to be | Its [fingerprint](#fingerprints) | You, at any time. GitHub, every day, for each chat and decision model | GitHub ([the daily check](#the-daily-check)) |
+| An answer you have is one the public model gives | Its [public weights](#fingerprints) | You, for text answers of `qwen3-5-4b` and `qwen3-5-9b` | You work it out yourself, from an answer EmpirioLabs signed |
 | The weights each fingerprint names are public | The SHA-256 of every weight file on Hugging Face | GitHub, every day | GitHub ([the daily check](#the-daily-check)) |
 | A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub has done it for three models | GitHub, for those three ([fingerprints](#fingerprints)) |
 | Whether anyone opens a link inside a prompt | The [privacy test](#prompt-privacy) | You, with your own link. GitHub, every day | GitHub |
@@ -87,7 +88,23 @@ gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifia
   --deny-self-hosted-runners
 ```
 
-`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, after `pip install torch transformers huggingface_hub safetensors numpy soundfile`. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
+`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, with Python 3.11 or later and after `pip install torch transformers huggingface_hub safetensors numpy soundfile`. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
+
+**Any answer you have.** A fingerprint's questions are public, and a check's requests don't look like everyday ones. You can also check everyday answers of `qwen3-5-4b` and `qwen3-5-9b`, after you got them. Ask what you like, and keep both bodies as they were sent and received:
+
+```bash
+curl https://api.empiriolabs.ai/v1/chat/completions -H "Authorization: Bearer $EMPIRIOLABS_API_KEY" \
+  -H "Content-Type: application/json" --data-binary @request.json -o response.json
+
+pip install torch transformers huggingface_hub safetensors
+python make_fingerprint.py answer --request request.json --response response.json
+```
+
+The program checks the receipt and rebuilds what the model read and wrote, its reasoning included. Then it works out from the public weights which token they find most likely at every place, and how much less likely the one that was written is. At temperature 0 the two are nearly always the same, so the average gap between the log-probabilities is close to zero. It was 0.006 in 31 everyday answers of `qwen3-5-4b` and 0.012 in 31 of `qwen3-5-9b`. In answers the other of the two models had written, it was 0.25 and 0.30. The limit is 0.06.
+
+- The request needs a system message, `"temperature": 0` and nothing but text: no pictures, tools or structured output. It can be streamed, and the model can reason.
+- Only places where the weights leave a choice count, and the program needs 100 of them. An everyday answer of 200 words usually has that many. A copied text has none, because any model would write it the same. Give the program several requests and responses at once when they are short, and it judges them together.
+- It downloads the weights (9 GB for `qwen3-5-4b`, 19 GB for `qwen3-5-9b`) and checks their SHA-256. It needs Python 3.11 or later and 16 GB of memory, but no graphics card. An answer of 1,000 tokens takes one to three minutes on GitHub's servers, a request of 10,000 tokens 10 to 15.
 
 **Mirrors.** A file may also name a `mirror`: a public copy of the same weight files under [empiriolabsai](https://huggingface.co/empiriolabsai), at its own exact revision. Every weight file the fingerprint lists has the same SHA-256 in the mirror as in the public repository it credits, so the fingerprint holds for both, and the mirror still has the files where the original no longer serves that revision. The table lists each mirror beside the weights it copies. `make_fingerprint.py make --weights <original> --revision <commit> --mirror empiriolabsai/<name>@<commit>` makes a chat fingerprint from the mirror's files and records both.
 
@@ -130,6 +147,7 @@ To check a receipt you need the request body exactly as you sent it and the resp
 GitHub runs [`daily_check.py`](daily_check.py) on its own servers once a day and signs the result. The signed result is a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations): it holds everything the check found and names the exact commit that ran. The program checks that:
 
 - every chat and decision model matches its fingerprint, with a valid receipt on every answer;
+- one chat model, `qwen3-5-4b` or `qwen3-5-9b`, also matches its public weights on 50 new questions. They are made up as they are asked, and only then does another of GitHub's servers work out the answers of the public weights. It isn't told what the live model answered;
 - Hugging Face holds the weight files of every fingerprint with the same SHA-256, and the parts some models take from other repositories, and the API names the same repository and revision for the model;
 - the receipt keys the API publishes are the ones in this repository;
 - EmpirioLabs' [own results](#signed-results) are signed and current. Each daily result keeps a full copy of them.
@@ -194,9 +212,9 @@ EmpirioLabs publishes the latest results of its own checks of every Native Infer
 - Fingerprints cover the models in the table above, at the settings each fingerprint was made with; `moss-video-and-audio` at 720p and `soulx-podcast` in dialect mode aren't covered yet. Every model check also checks the receipt on every answer.
 - The daily check asks the chat and decision models and compares the weights of every model with a fingerprint. `check_model.py` checks any of those models.
 - A few repositories on Hugging Face ask for an account and the owner's terms before a download. `report` names them.
-- A model check speaks for the answers it got, and its questions are fixed and public. For every other request, the receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
+- A model check speaks for the answers it got, and a fingerprint's questions are fixed and public. For `qwen3-5-4b` and `qwen3-5-9b`, the daily check also asks new questions, and you can check [answers you already have](#fingerprints) to requests with `"temperature": 0`. For every other request, the receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
 - The fingerprints of `glm-tts`, `minimax-music-3` and `soulx-podcast` were recorded from the models we serve, so their checks confirm that the model hasn't changed since.
-- A fingerprint confirms the model, not the numeric precision it runs at or where it runs.
+- These checks confirm the model, not the numeric precision it runs at or where it runs.
 - A receipt shows what EmpirioLabs returned for a request. It doesn't encrypt anything, and it doesn't show whether an answer is correct.
 - A privacy test shows whether a link in a request was opened. It can't show that nothing was read or stored.
 - GitHub's signature on a daily result shows which code ran, when, and what it reported. The test account, the privacy test's links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when a run starts. A check with your own key and a test with your own link rely on none of that.

@@ -67,6 +67,8 @@ jobs:
     timeout-minutes: 120
     environment: daily-check # open to main only
     outputs:
+      model: ${{ steps.run.outputs.model }}
+      questions: ${{ steps.run.outputs.questions }}
       result: ${{ steps.run.outputs.result }}
     steps:
       - name: Get this commit
@@ -79,12 +81,75 @@ jobs:
         env:
           EMPIRIOLABS_API_KEY: ${{ secrets.EMPIRIOLABS_API_KEY }}
         run: |
-          python3 daily_check.py run --result result.json
+          model=$(shuf -n 1 -e qwen3-5-4b qwen3-5-9b)
+          python3 daily_check.py run --new-for "$model" --questions questions.json --result result.json
+          echo "model=$model" >> "$GITHUB_OUTPUT"
+          echo "questions=$(cat questions.json)" >> "$GITHUB_OUTPUT"
           echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
+
+  # Works out what the public weights answer to the new questions, which have
+  # been asked by now. It is not told what the live model answered, holds no
+  # secret and cannot sign: it runs packages from other projects, each held to
+  # the SHA-256 in scripts/made-again-packages.txt.
+  new:
+    name: Work out the answers to the new questions
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      new: ${{ steps.make.outputs.new }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Install the packages
+        run: |
+          python3 -m venv "$RUNNER_TEMP/packages"
+          "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+            --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt
+      - name: Work out the answers from the public weights
+        id: make
+        env:
+          MODEL: ${{ needs.check.outputs.model }}
+          QUESTIONS: ${{ needs.check.outputs.questions }}
+        run: |
+          printf %s "$QUESTIONS" > questions.json
+          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py new --model "$MODEL" --questions questions.json --out new.json
+          echo "new=$(cat new.json)" >> "$GITHUB_OUTPUT"
+
+  # Runs without the answers too: everything else the check found is signed, and
+  # the result says that they are missing.
+  together:
+    name: Put the two together
+    needs: [check, new]
+    if: ${{ !cancelled() && needs.check.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      result: ${{ steps.add.outputs.result }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Put the two together
+        id: add
+        env:
+          RESULT: ${{ needs.check.outputs.result }}
+          NEW: ${{ needs.new.outputs.new }}
+        run: |
+          printf %s "$RESULT" > result.json
+          printf %s "$NEW" > new.json
+          python3 daily_check.py add --result result.json --new new.json --to whole.json
+          echo "result=$(cat whole.json)" >> "$GITHUB_OUTPUT"
 
   sign:
     name: Sign the result
-    needs: check
+    needs: together
+    if: ${{ !cancelled() && needs.together.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -97,11 +162,12 @@ jobs:
           subject-name: daily-check.txt
           subject-digest: sha256:56df998217ddd452cbd2456d1ccc748ab498cfaf6dbbc0184a7ca8c46b68ce59
           predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/daily-check/v1
-          predicate: ${{ needs.check.outputs.result }}
+          predicate: ${{ needs.together.outputs.result }}
 
   result:
     name: What the check found
-    needs: [check, sign]
+    needs: [together, sign]
+    if: ${{ !cancelled() && needs.sign.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -113,13 +179,19 @@ jobs:
       - name: The result
         shell: bash
         env:
-          RESULT: ${{ needs.check.outputs.result }}
+          RESULT: ${{ needs.together.outputs.result }}
         run: |
           printf %s "$RESULT" > result.json
           python3 daily_check.py report result.json | tee report.txt
           { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every chat and decision model matches its fingerprint
         run: python3 daily_check.py report result.json --require models-match
+      - name: New questions were asked and their answers worked out
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require new-worked-out
+      - name: No mismatch on the new questions
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require new-no-mismatch
       - name: Every fingerprint's weights are public
         if: ${{ !cancelled() }}
         run: python3 daily_check.py report result.json --require weights-public

@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import check_model  # noqa: E402
 import check_receipt as rc  # noqa: E402
 import daily_check as dc  # noqa: E402
+import make_fingerprint  # noqa: E402
 import signed_runs as sr  # noqa: E402
 from test_check_receipt import KEYS, Signer  # noqa: E402
 from test_check_statement import FACTS, signed  # noqa: E402
@@ -26,7 +27,8 @@ FILES = {"model-1.safetensors": "1" * 64, "model-2.safetensors": "2" * 64}
 
 
 def fingerprint(model, kind="chat-first-token", mirror=False):
-    said = {"model": model, "kind": kind, "weights": "maker/" + model, "revision": "a" * 40, "weight_files_sha256": FILES}
+    said = {"model": model, "kind": kind, "weights": "maker/" + model, "revision": "a" * 40, "weight_files_sha256": FILES,
+            "limits": {"typical_gap": 0.15, "first_token": 0.8}}
     if mirror:
         said["mirror"] = {"repo": "empiriolabsai/" + model, "revision": "b" * 40}
     return said
@@ -89,10 +91,13 @@ class Case(unittest.TestCase):
                       mock.patch.object(dc.time, "sleep", self.sleep), mock.patch.object(sr, "_ask_log", lambda *_: []),
                       mock.patch.object(rc, "load_keys", lambda source="pinned": KEYS),
                       mock.patch.object(dc, "fingerprints", lambda: [(one["model"] + ".json", one) for one in self.fingerprints]),
-                      mock.patch.object(check_model, "check_one", self.check_one)):
+                      mock.patch.object(check_model, "check_one", self.check_one),
+                      mock.patch.object(check_model, "Asker", self.asker)):
             patch.start()
             self.addCleanup(patch.stop)
-        self.checked = []
+        self.checked, self.askers = [], []
+        self.stops_after, self.signed_for = None, "a-chat"   # the new question that fails, and what the receipts name
+        self.shown = lambda top: top                         # what the live model shows of its list
 
     @staticmethod
     def at(repository, revision):
@@ -107,9 +112,34 @@ class Case(unittest.TestCase):
         print("%s says %d\n  a second line" % (model, code))
         return code
 
-    def run_check(self):
+    def asker(self, model, ours, key, keys):
+        """Stands in for check_model.Asker: 20 likely tokens for every question, the prompt's length and a receipt."""
+        one = mock.Mock(receipts=[])
+        self.askers.append((model, ours, key, keys))
+
+        def top(question):
+            if len(one.receipts) == self.stops_after:
+                raise OSError("sk-secret")
+            one.receipts.append((True, {"model": self.signed_for}) if self.signed_for else (False, "the signature is not valid"))
+            return self.shown([["%s %d" % (question, n), -0.5 - n] for n in range(20)]), len(question)
+        one.top = top
+        return one
+
+    def run_check(self, made=None):
+        """A run's whole result: what `run` finds, with the live model's own numbers as those of the public weights unless
+        `made` says otherwise (an object, or the text of the file)."""
         with contextlib.redirect_stdout(io.StringIO()):
-            return dc.run_check(7, 1, "sk-secret", KEYS)
+            result = dc.run_check(7, 1, "sk-secret", KEYS, "a-chat")
+        return self.add(result, {"rows": result["new_questions"]["live"]} if made is None else made)
+
+    def add(self, result, made):
+        paths = [os.path.join(tempfile.mkdtemp(), name) for name in ("result.json", "new.json", "whole.json")]
+        for path, said in zip(paths, (result, made)):
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(said if isinstance(said, str) else json.dumps(said))
+        self.assertEqual(self.command("add", "--result", paths[0], "--new", paths[1], "--to", paths[2])[0], 0)
+        with open(paths[2], encoding="utf-8") as handle:
+            return json.load(handle)
 
     def met(self, result):
         return [name for name in sorted(dc.REQUIREMENTS) if self.command("report", saved(result), "--require", name)[0] == 0]
@@ -121,7 +151,7 @@ class Case(unittest.TestCase):
         return code, out.getvalue()
 
 
-EVERY = ["keys-same", "models-match", "statement-signed", "weights-public"]
+EVERY = ["keys-same", "models-match", "new-no-mismatch", "new-worked-out", "statement-signed", "weights-public"]
 
 
 class Models(Case):
@@ -161,6 +191,89 @@ class Models(Case):
         kinds = dict((one["model"], one["kind"]) for _, one in REAL())
         self.assertEqual([entry["model"] for entry in entries], [name for name in sorted(kinds) if kinds[name] in dc.KINDS])
         self.assertGreaterEqual(len(entries), 9)
+
+
+class NewQuestions(Case):
+    def without(self, *missing):
+        return [name for name in EVERY if name not in missing]
+
+    def test_one_model_is_asked_questions_made_up_for_the_run_and_scored_against_the_public_weights(self):
+        result = self.run_check()
+        self.assertEqual(self.askers, [("a-chat", self.fingerprints[0], "sk-secret", KEYS)])
+        new, count = result["new_questions"], make_fingerprint.NEW_QUESTIONS
+        self.assertEqual((new["model"], new["limits"], new["signed"], new["live"]),
+                         ("a-chat", make_fingerprint.NEW_LIMITS, True, new["public"]))
+        questions = [row["question"] for row in new["live"]]
+        self.assertEqual((len(set(questions)), count, self.met(result)), (count, 50, EVERY))
+        self.assertEqual(self.command("report", saved(result))[1].splitlines()[2], "  new questions: a-chat against its public "
+                         "weights on 50 made up in this run: matches, the same most likely first token on 50 (needs 30), typical "
+                         "gap 0.000 (limit 0.30), every answer signed")
+        self.assertEqual(set(questions) & set(row["question"] for row in self.run_check()["new_questions"]["live"]), set())
+
+    def test_other_answers_or_an_unsigned_one_are_a_mismatch_of_their_own(self):
+        rows = self.run_check()["new_questions"]["live"]
+        for change in (lambda top: [[token, value - 0.4] for token, value in top], lambda top: top[:1] + [["x", 0.0]] + top[2:]):
+            with contextlib.redirect_stdout(io.StringIO()):
+                result = dc.run_check(7, 1, "sk-secret", KEYS, "a-chat")
+            result = self.add(result, {"rows": [dict(row, top=change(row["top"])) for row in result["new_questions"]["live"]]})
+            self.assertEqual(self.met(result), self.without("new-no-mismatch"))
+            self.assertIn("  new questions: a-chat against its public weights on 50 made up in this run: DOES NOT MATCH, ",
+                          self.command("report", saved(result))[1])
+        self.assertEqual(len(rows), 50)
+        for self.signed_for in ("another-model", None):
+            result = self.run_check()
+            self.assertEqual((result["new_questions"]["signed"], self.met(result)), (False, self.without("new-no-mismatch")))
+            self.assertIn("(limit 0.30), NOT every answer signed", self.command("report", saved(result))[1])
+
+    def test_nothing_but_the_answers_to_the_questions_asked_is_taken_from_the_server_that_works_them_out(self):
+        with contextlib.redirect_stdout(io.StringIO()):
+            result = dc.run_check(7, 1, "sk-secret", KEYS, "a-chat")
+        rows = result["new_questions"]["live"]
+
+        def other(**changes):
+            return {"rows": [dict(rows[0], **changes)] + rows[1:]}
+        for made in ("", "{", "[]", "null", "{}", {"rows": 3}, {"rows": []}, {"rows": rows[1:]}, {"rows": rows + rows[:1]},
+                     {"rows": rows[1:] + rows[:1]}, {"rows": ["x"] * 50}, other(question="Another?"), other(top=rows[0]["top"][:19]),
+                     other(top=rows[0]["top"] * 2), other(top=[["a"]] * 20), other(top=[["a", "b"]] * 20), other(top=None),
+                     other(top=[["a", float("nan")]] * 20), other(top=[["a", float("-inf")]] * 20), other(prompt_tokens=None)):
+            whole = self.add(result, made)
+            self.assertEqual(whole, result, "with nothing worked out the result is what it was")
+            self.assertEqual(self.met(whole), self.without("new-worked-out"))
+            self.assertIn("  new questions: none were asked and worked out", self.command("report", saved(whole))[1].splitlines())
+        whole = self.add(result, dict({"rows": [dict(row, more=1) for row in rows]}, models=[], limits={"typical_gap": 99}, signed=False))
+        self.assertEqual(whole, dict(result, new_questions=dict(result["new_questions"], public=rows)))
+
+    def test_a_model_that_stops_answering_does_not_stop_the_rest(self):
+        for self.stops_after in (0, 30):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                dc.ask_new_questions("a-chat", "sk-secret", KEYS)
+            self.assertEqual(printed.getvalue(), "a-chat answered %d new questions, then: OSError\n" % self.stops_after)
+            result = self.run_check()
+            self.assertEqual((result["new_questions"]["live"], self.met(result)), ([], self.without("new-worked-out")))
+
+    def test_a_list_that_is_not_whole_is_no_answer(self):
+        for self.shown in (lambda top: top[:19], lambda top: [], lambda top: top + top[:1]):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed):
+                dc.ask_new_questions("a-chat", "sk-secret", KEYS)
+            self.assertEqual(printed.getvalue(), "a-chat answered 0 new questions, then: ValueError\n")
+            result = self.run_check()
+            self.assertEqual((result["new_questions"]["live"], self.met(result)), ([], self.without("new-worked-out")))
+
+    def test_answers_that_any_model_would_give_are_no_match_and_no_mismatch(self):
+        self.shown = lambda top: [[token, -0.001 if n == 0 else -9.12345 - n] for n, (token, _) in enumerate(top)]
+        result = self.run_check()
+        self.assertEqual(result["new_questions"]["live"][0]["top"][1][1], -10.1235)
+        self.assertEqual(self.met(result), self.without("new-worked-out"))
+        self.assertIn("made up in this run: CANNOT TELL, the same most likely first token on 50 (needs 30), typical gap 0.000 ",
+                      self.command("report", saved(result))[1])
+
+    def test_a_result_from_before_there_were_any_is_read_like_the_others(self):
+        result = self.run_check()
+        del result["new_questions"]
+        self.assertEqual(self.met(result), self.without("new-worked-out"))
+        self.assertIn("  new questions: none were asked and worked out", self.command("report", saved(result))[1].splitlines())
 
 
 class Weights(Case):
@@ -288,7 +401,7 @@ class KeysAndStatement(Case):
         result = self.run_check()
         self.assertEqual((result["statement"], result["statement_problem"]), (good, None))
         self.assertTrue(rc.check_statement(result["statement"], KEYS)[0])
-        self.assertEqual(self.command("report", saved(result))[1].splitlines()[4],
+        self.assertEqual(self.command("report", saved(result))[1].splitlines()[5],
                          "  EmpirioLabs' own signed results: 1 of 2 models match, its privacy test's links opened: 0")
         old, unread = "it was not issued in the last 26 hours", "it could not be read"
         empty = "it names no models or no privacy test"
@@ -299,7 +412,7 @@ class KeysAndStatement(Case):
             self.answers["/v1/verification"] = said
             result = self.run_check()
             self.assertEqual(self.met(result), [name for name in EVERY if name != "statement-signed"])
-            self.assertEqual(self.command("report", saved(result))[1].splitlines()[4],
+            self.assertEqual(self.command("report", saved(result))[1].splitlines()[5],
                              "  EmpirioLabs' own results: NOT VERIFIED, " + problem)
 
 
@@ -307,14 +420,18 @@ class Command(Case):
     def test_a_run_writes_its_result_and_never_the_key(self):
         path = os.path.join(tempfile.mkdtemp(), "result.json")
         self.says = {"a-chat": [OSError("sk-secret"), 0]}
-        code, said = self.command("run", "--result", path, EMPIRIOLABS_API_KEY="sk-secret\n", GITHUB_RUN_NUMBER="12",
+        code, said = self.command("run", "--new-for", "a-chat", "--questions", path + "l", "--result", path, EMPIRIOLABS_API_KEY="sk-secret\n", GITHUB_RUN_NUMBER="12",
                                   GITHUB_RUN_ATTEMPT="2")
         with open(path, encoding="utf-8") as handle:
             written = handle.read()
         self.assertEqual((code, "sk-secret" in said + written, "\n" in written), (0, False, False))
         result = json.loads(written)
         self.assertEqual([result[name] for name in ("version", "date", "run", "attempt")], [1, sr.utc_today().isoformat(), 12, 2])
-        self.assertEqual({key for _, _, key, _ in self.checked}, {"sk-secret"})
+        self.assertEqual({key for _, _, key, _ in self.checked + self.askers}, {"sk-secret"})
+        with open(path + "l", encoding="utf-8") as handle:
+            questions = json.load(handle)
+        self.assertEqual(questions, [row["question"] for row in result["new_questions"]["live"]])
+        self.assertEqual((len(questions), [one for one in questions if one in said]), (50, []))
         self.assertIn("a-chat could not be checked: OSError", said)
 
     def test_the_report_reads_what_github_prints(self):
@@ -325,7 +442,7 @@ class Command(Case):
                 mock.patch.object(dc.DAILY, "days_without", lambda results: ["2027-01-01"]):
             code, out = self.command("report", saved(said))
         lines = out.splitlines()
-        self.assertEqual((code, lines[0], lines[5:7], lines[7], lines[12:14], lines[14:]), (
+        self.assertEqual((code, lines[0], lines[6:8], lines[8], lines[14:16], lines[16:]), (
             0, "2026-12-31, run 5: 2 of 2 chat and decision models match with every answer signed",
             ["  commit a, the same code as here", "  https://run/5"],
             "2027-01-02, run 7: 2 of 2 chat and decision models match with every answer signed",

@@ -93,7 +93,7 @@ def verified(result, logged, run, commit, signer=None):
 def saved(said, encoding="utf-8"):
     path = os.path.join(tempfile.mkdtemp(), "results.json")
     with open(path, "w", encoding=encoding) as handle:
-        json.dump(said, handle)
+        handle.write(json.dumps(said))
     return path
 
 

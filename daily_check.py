@@ -1,17 +1,18 @@
 """Check EmpirioLabs AI's chat and decision models every day on GitHub's servers, and keep a signed record of it.
 
-    python daily_check.py run --result result.json       the daily check
     python daily_check.py report results.json            what the daily check found
 
-Python 3.9 or later, standard library only. `run` reads the API key from EMPIRIOLABS_API_KEY. To check one model
-yourself, use check_model.py.
+Python 3.9 or later, standard library only. To check one model yourself, use check_model.py.
 
 What a run checks
-    .github/workflows/daily-check.yml runs `run` once a day on GitHub's servers.
+    .github/workflows/daily-check.yml runs `run` once a day on GitHub's servers, and then `add`.
 
     Models      Every chat and decision model with a fingerprint in this repository, as check_model.py does it. One
                 that does not match, or could not be checked, is checked again a little later, three times at most, and
                 the result holds what check_model.py printed each time.
+    New         One chat model is also asked 50 questions that are made up as they are asked. Only then does another of
+    questions   GitHub's servers work out what the model's public weights answer to them (make_fingerprint.py new). It is
+                given the questions, never what the live model answered, and `add` puts the two together.
     Weights     Every Native Inference model the API lists has a fingerprint here, and the API names the same weights.
                 Hugging Face holds the very files each fingerprint names, by their SHA-256, at the revision it names,
                 and the parts from other repositories that some models add (an encoder, an adapter).
@@ -29,6 +30,8 @@ The result
     {"version": 1, "date": ..., "run": <GitHub's number of the run>, "attempt": 1,
      "models": [{"model": ..., "matches": true, "tries": [[<the lines check_model.py printed>], ...]}, ...],
      "without_fingerprint": [<Native Inference models the API lists that have none here>],
+     "new_questions": {"model": ..., "limits": {...}, "signed": true, "live": [{"question": ..., "prompt_tokens": ...,
+                       "top": [[<token>, <log-probability>], ...]}, ...], "public": [<the same from the public weights>]},
      "weights": [{"model": ..., "api_names_them": true,
                   "at": [{"repository": ..., "revision": ..., "holds": "the same files", "terms": false}, ...],
                   "parts": [...]}, ...],
@@ -51,6 +54,7 @@ import urllib.request
 
 import check_model
 import check_receipt
+import make_fingerprint
 import signed_runs
 
 VERSION = 1
@@ -58,7 +62,7 @@ DAILY = signed_runs.Daily(
     workflow=".github/workflows/daily-check.yml",
     signed_file="sha256:56df998217ddd452cbd2456d1ccc748ab498cfaf6dbbc0184a7ca8c46b68ce59",   # daily-check.txt
     first_day=datetime.date(2026, 12, 31),
-    no_part=(".git", "LICENSE", "README.md", "scripts/", "tests/", "make_fingerprint.py", "privacy"),
+    no_part=(".git", "LICENSE", "README.md", "scripts/document_pages.py", "scripts/readme_table.py", "tests/", "privacy"),
     grows=("fingerprints/",))
 KINDS = ("chat-first-token", "decision")
 TRIES, WAIT = 3, 300   # how often a model is checked before the result says it does not match, and the seconds between
@@ -95,6 +99,40 @@ def check_models(key, keys):
         if not left or all(entry["matches"] for entry in entries):
             return entries
         time.sleep(WAIT)
+
+
+def ask_new_questions(model, key, keys):
+    """What a chat model answers to questions made up here, asked and kept as check_model.py asks and reads them."""
+    ours = next(fingerprint for _, fingerprint in fingerprints() if fingerprint["model"] == model)
+    asker, live = check_model.Asker(model, ours, key, keys), []
+    try:
+        for question in make_fingerprint.new_questions():
+            top, prompt_tokens = asker.top(question)
+            if len(top) != check_model.TOP:
+                raise ValueError("no full list of the most likely tokens")
+            live.append({"question": question, "prompt_tokens": prompt_tokens,
+                         "top": [[token, round(value, 4)] for token, value in top]})
+    except Exception as error:
+        print("%s answered %d new questions, then: %s" % (model, len(live), type(error).__name__), flush=True)
+        live = []
+    return {"model": model, "limits": make_fingerprint.NEW_LIMITS, "live": live, "public": [],
+            "signed": all(good and said.get("model") == model for good, said in asker.receipts)}
+
+
+def worked_out(path, live):
+    """The rows in a fingerprint that `make_fingerprint.py new` made, when they answer the very questions that were asked;
+    otherwise none. The server that makes them runs other people's packages, so nothing else is taken from it."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            rows = [{"question": row["question"], "prompt_tokens": int(row["prompt_tokens"]),
+                     "top": [[str(token), float(value)] for token, value in row["top"]]} for row in json.load(handle)["rows"]]
+        json.dumps(rows, allow_nan=False)
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as error:
+        print("nothing was worked out: %s" % type(error).__name__, flush=True)
+        return []
+    asked = [row["question"] for row in live]
+    return rows if [row["question"] for row in rows] == asked and all(
+        len(row["top"]) == check_model.TOP for row in rows) else []
 
 
 def get(url):
@@ -170,15 +208,17 @@ def by_name(keys):
     return sorted((key.get("key_id"), key.get("public_key"), key.get("status")) for key in keys or [])
 
 
-def run_check(run, attempt, key, keys):
+def run_check(run, attempt, key, keys, new_for):
     today = signed_runs.utc_today().isoformat()
     models = check_models(key, keys)
+    new_questions = ask_new_questions(new_for, key, keys)
     listed = get(check_receipt.API + "/models")
     native = dict((one["id"], one) for one in (listed or {}).get("data") or [] if one.get("native_inference") is True)
     known = set(fingerprint["model"] for _, fingerprint in fingerprints())
     published = (get(check_receipt.API + "/receipts/keys") or {}).get("keys")
     statement = get(check_receipt.API + "/verification")
     return {"version": VERSION, "date": today, "run": run, "attempt": attempt, "models": models,
+            "new_questions": new_questions,
             "without_fingerprint": sorted(set(native) - known), "weights": check_weights(native),
             "keys": published, "keys_same": by_name(published) == by_name(keys),
             "statement": statement, "statement_problem": problem_of(statement, keys, time.time())}
@@ -213,8 +253,20 @@ def weights_problems(result):
     return problems
 
 
+def on_new_questions(result):
+    """How the live model did on the new questions, scored as check_model.py scores it, from the numbers in the result.
+    None when they were not all asked or not worked out, and in a result from before there were any."""
+    new = result.get("new_questions")
+    if not (new and new["public"]):
+        return None
+    verdict = check_model.score(new["public"], [(row["top"], row["prompt_tokens"]) for row in new["live"]], new["limits"])
+    return dict(verdict, mismatch=verdict["result"] == "DOES NOT MATCH" or not new["signed"])
+
+
 REQUIREMENTS = {
     "models-match": lambda result: bool(result["models"]) and all(entry["matches"] for entry in result["models"]),
+    "new-worked-out": lambda result: (on_new_questions(result) or {"result": "CANNOT TELL"})["result"] != "CANNOT TELL",
+    "new-no-mismatch": lambda result: not (on_new_questions(result) or {"mismatch": False})["mismatch"],
     "weights-public": lambda result: bool(result["weights"]) and not weights_problems(result),
     "keys-same": lambda result: result["keys_same"],
     "statement-signed": lambda result: result["statement_problem"] is None,
@@ -233,6 +285,12 @@ def described(result):
         elif len(tries) > 1:
             lines += ["  matching only on try %d, the try before it:" % len(tries)] + [
                 "    " + line for line in tries[-2]]
+    new = on_new_questions(result)
+    lines.append("  new questions: " + ("none were asked and worked out" if new is None else (
+        "%s against its public weights on %d made up in this run: %s, the same most likely first token on %d (needs %d), "
+        "typical gap %.3f (limit %.2f), %s answer signed" % (
+            result["new_questions"]["model"], new["questions"], new["result"], new["same_first"], new["needs"],
+            new["typical_gap"], new["limit"], "every" if result["new_questions"]["signed"] else "NOT every"))))
 
     lines += ["  weights NOT SHOWN TO BE PUBLIC: " + problem for problem in weights_problems(result)] or [
         "  weights: the API names those of all %d fingerprints, and Hugging Face holds the same files" % len(
@@ -257,11 +315,24 @@ def described(result):
 # ---------------------------------------------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------------------------------------------
+def write(path, said):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(json.dumps(said))
+
+
 def _run(args):
     key, keys = check_receipt.api_key().strip(), check_receipt.load_keys()
-    result = run_check(int(os.environ["GITHUB_RUN_NUMBER"]), int(os.environ["GITHUB_RUN_ATTEMPT"]), key, keys)
-    with open(args.result, "w", encoding="utf-8") as handle:
-        json.dump(result, handle)
+    result = run_check(int(os.environ["GITHUB_RUN_NUMBER"]), int(os.environ["GITHUB_RUN_ATTEMPT"]), key, keys, args.new_for)
+    write(args.result, result)
+    write(args.questions, [row["question"] for row in result["new_questions"]["live"]])
+    return 0
+
+
+def _add(args):
+    with open(args.result, encoding="utf-8") as handle:
+        result = json.load(handle)
+    result["new_questions"]["public"] = worked_out(args.new, result["new_questions"]["live"])
+    write(args.to, result)
     return 0
 
 
@@ -278,12 +349,18 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
     one = sub.add_parser("run", help="the daily check, as " + DAILY.workflow + " runs it")
+    one.add_argument("--new-for", required=True, help="the chat model that is asked new questions")
+    one.add_argument("--questions", required=True, help="the file to write those to, once they are asked")
     one.add_argument("--result", required=True, help="the file to write the result to")
+    add = sub.add_parser("add", help="put what the public weights answer to the new questions into a result")
+    add.add_argument("--result", required=True, help="a result of `run`")
+    add.add_argument("--new", required=True, help="what `make_fingerprint.py new` made with its questions")
+    add.add_argument("--to", required=True, help="the file to write the whole result to")
     two = sub.add_parser("report", help="say what the daily check found")
     two.add_argument("result", help="a result of `run`, or what `gh attestation verify --format json` printed")
     two.add_argument("--require", choices=sorted(REQUIREMENTS), help="exit 1 when this is not so")
     args = parser.parse_args(argv)
-    return {"run": _run, "report": _report}[args.command](args)
+    return {"run": _run, "add": _add, "report": _report}[args.command](args)
 
 
 if __name__ == "__main__":

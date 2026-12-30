@@ -160,13 +160,17 @@ def score(rows, answers, limits):
         same_first += bool(live) and best == max(live, key=live.get)
         common = [token for token in reference if token in live]
         shared.append(len(common))
-        # Weighted by how likely the public weights find each token, so the tokens that carry the answer count most.
-        weights = [2.718281828 ** reference[token] for token in common]
-        if common:
-            gaps.append(sum(w * abs(reference[t] - live[t]) for w, t in zip(weights, common)) / sum(weights))
-        others = [token for token in common if token != best]
+        # A full list holds the most likely tokens, so one that it leaves out is at most as likely as the last of them.
+        # Tokens read from sampled answers say nothing about the others.
+        read, last = (list(reference), min(live.values())) if len(got) >= TOP else (common, None)
+        # Weighted by how likely the public weights find each token, so the tokens that carry the answer count most. An
+        # answer that shares no token with them, or whose tokens come to more than 100%, is as far off as can be.
+        weights = [2.718281828 ** reference[token] for token in read]
+        gaps.append(sum(w * abs(reference[t] - live.get(t, last)) for w, t in zip(weights, read)) / sum(weights)
+                    if common and sum(2.718281828 ** value for value in live.values()) <= 1.01 else float("inf"))
+        others = [token for token in read if token != best]
         if others:
-            tails.append(statistics.median(abs(reference[t] - live[t]) for t in others))
+            tails.append(statistics.median(abs(reference[t] - live.get(t, last)) for t in others))
     n = len(rows)
     typical = statistics.median(gaps) if gaps else float("inf")
     tail = statistics.median(tails) if tails else None

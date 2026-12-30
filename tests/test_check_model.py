@@ -6,6 +6,7 @@ import contextlib
 import copy
 import io
 import json
+import math
 import os
 import sys
 import unittest
@@ -81,6 +82,28 @@ class Verdict(unittest.TestCase):
         empty = [([], length) for _, length in answers_from(fingerprint)]
         self.assertEqual(score(fingerprint, empty)["result"], "DOES NOT MATCH")
 
+    def test_a_full_list_is_held_to_the_likely_tokens_it_leaves_out(self):
+        for name in ("qwen3-5-4b", "qwen3-5-9b"):
+            fingerprint, limit = load(name + ".json"), 0.3
+            fingerprint["limits"] = {"typical_gap": limit, "first_token": 0.6}   # the wider ones, for new questions
+
+            def said(top_of):
+                return score(fingerprint, [(top_of(sorted(row["top"], key=lambda one: -one[1])), row["prompt_tokens"])
+                                           for row in fingerprint["rows"]])
+            # The right first choice of every question, and 19 tokens the public weights do not name.
+            for made_up in (lambda best: -20.0, lambda best: math.log(max(1e-9, 1 - math.exp(best)) / 19), lambda best: best,
+                            lambda best: min(best, -2.0)):   # the last would read as close, but comes to more than 100%
+                verdict = said(lambda top: top[:1] + [["made up %d" % n, made_up(top[0][1])] for n in range(19)])
+                self.assertEqual((verdict["same_first"], verdict["result"]), (50, "DOES NOT MATCH"), name)
+                self.assertGreater(verdict["typical_gap"], limit)
+            self.assertEqual(said(lambda top: top[:1] * 20)["result"], "DOES NOT MATCH")
+            # Two honest runs differ in the least likely ones: that changes next to nothing.
+            verdict = said(lambda top: top[:17] + [["another %d" % n, top[17][1]] for n in range(3)])
+            self.assertEqual((verdict["result"], verdict["typical_gap"] < 0.01), ("matches", True))
+            # Tokens read from sampled answers are no full list.
+            self.assertEqual((said(lambda top: top[:1])["result"], said(lambda top: top[:1])["typical_gap"]), ("matches", 0.0))
+            self.assertEqual(said(lambda top: [["another", -0.1]])["typical_gap"], float("inf"))
+
     def test_near_certain_questions_alone_cannot_say_matches(self):
         fingerprint, answers = near_certain(tail=3.0)
         # Every first token agrees and the weighted gap is tiny, yet the tail moved by 3: without a tail limit the
@@ -91,6 +114,9 @@ class Verdict(unittest.TestCase):
         same, answers = near_certain(tail=0.0)
         same["limits"]["tail_gap"] = 0.5
         self.assertEqual(score(same, answers)["result"], "matches")
+        # One of the 19 alternatives, and 18 tokens the public weights do not name.
+        made_up = [(top[:2] + [["made up %d" % n, -8.5] for n in range(18)], length) for top, length in answers]
+        self.assertEqual(score(same, made_up)["result"], "DOES NOT MATCH")
 
 
 class FakeAPI:

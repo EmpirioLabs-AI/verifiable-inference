@@ -22,8 +22,10 @@ PROGRAMS = {
         ("No newly opened test link was found", "none-newly-opened"),
         ("The record of opened links works", "record-works"),
         ("Every model was tested", "all-tested")]},
-    daily_check: {"jobs": ["due", "check", "sign", "result"], "secrets": {"EMPIRIOLABS_API_KEY"}, "steps": [
+    daily_check: {"jobs": ["due", "check", "new", "together", "sign", "result"], "secrets": {"EMPIRIOLABS_API_KEY"}, "steps": [
         ("Every chat and decision model matches its fingerprint", "models-match"),
+        ("New questions were asked and their answers worked out", "new-worked-out"),
+        ("No mismatch on the new questions", "new-no-mismatch"),
         ("Every fingerprint's weights are public", "weights-public"),
         ("The receipt keys are the ones published here", "keys-same"),
         ("EmpirioLabs' own results are signed and current", "statement-signed")]},
@@ -131,6 +133,23 @@ class Workflows(unittest.TestCase):
             self.assertEqual([name for name, job in jobs.items() if "id-token:" in job], ["due", "sign"])
             self.assertNotIn("run:", jobs["sign"])
             self.assertNotIn("git ", jobs["due"])   # a job that can sign holds none of this repository's code
+
+    def test_the_report_names_a_change_of_everything_that_makes_a_result(self):
+        for program, workflow in self.texts.items():
+            named = set(re.findall(r"(?<![\w/-])((?:scripts/)?[\w-]+\.(?:py|txt))\b", workflow)) - {"report.txt"}
+            self.assertIn(program.__name__ + ".py", named)
+            self.assertEqual([name for name in named if name.startswith(program.DAILY.no_part)], [], program.__name__)
+
+    def test_without_the_answers_to_the_new_questions_everything_else_is_signed(self):
+        jobs = self.jobs[daily_check]
+        needs = dict((name, re.findall(r"\n    (?:needs|if): .+", job)) for name, job in jobs.items())
+        self.assertEqual([needs[name] for name in ("new", "together", "sign", "result")], [
+            ["\n    needs: check"],
+            ["\n    needs: [check, new]", "\n    if: ${{ !cancelled() && needs.check.result == 'success' }}"],
+            ["\n    needs: together", "\n    if: ${{ !cancelled() && needs.together.result == 'success' }}"],
+            ["\n    needs: [together, sign]", "\n    if: ${{ !cancelled() && needs.sign.result == 'success' }}"]])
+        for name in ("sign", "result"):
+            self.assertEqual(re.findall(r"needs\.(\w+)\.outputs\.(\w+)", jobs[name]), [("together", "result")])
 
     def test_each_thing_a_result_must_say_has_a_step_of_its_own(self):
         for program, jobs in self.jobs.items():
