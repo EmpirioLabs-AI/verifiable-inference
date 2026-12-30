@@ -1,0 +1,117 @@
+name: Privacy test
+# Runs privacy_test.py once a day on a machine of GitHub's and signs the result
+# as a GitHub artifact attestation: it names this workflow and the commit that
+# ran, and holds the result itself. README.md, "Prompt privacy", has the
+# command that checks it.
+#
+# GitHub starts scheduled runs late, often by hours. The second time of day runs
+# only when the first did not pass.
+on:
+  schedule:
+    - cron: '23 2 * * *'
+    - cron: '47 10 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time, and a run that has sent requests is never cancelled.
+concurrency:
+  group: privacy-test
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: Is today's test still to run
+    if: github.repository_owner == 'EmpirioLabs-AI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # today's runs of this workflow
+    outputs:
+      due: ${{ steps.today.outputs.due }}
+    steps:
+      - name: Look for a run of today that passed
+        id: today
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          done=0
+          if [ "$EVENT" = schedule ]; then
+            done=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/privacy-test.yml/runs" \
+              -f branch=main -f status=success -f created=">=$(date -u +%FT00:00:00Z)" --jq .total_count)
+          fi
+          echo "Runs of today that passed: $done"
+          if [ "$done" = 0 ]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
+
+  # The only job that holds the secrets runs no action, only this repository's
+  # own code.
+  test:
+    name: Run the test
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: privacy-test # open to main only
+    outputs:
+      result: ${{ steps.run.outputs.result }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Run the test
+        id: run
+        env:
+          EMPIRIOLABS_API_KEY: ${{ secrets.EMPIRIOLABS_API_KEY }}
+          PRIVACY_TEST_SETTINGS: ${{ secrets.PRIVACY_TEST_SETTINGS }}${{ secrets.PRIVACY_TEST_SETTINGS_2 }}
+        run: |
+          python3 privacy_test.py run --result result.json
+          echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign the result
+    needs: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write # the identity GitHub gives this run, which signs the result
+      attestations: write # keeps the signed result
+    steps:
+      - name: Sign the result
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: privacy-test.txt
+          subject-digest: sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference#prompt-privacy
+          predicate: ${{ needs.test.outputs.result }}
+
+  result:
+    name: What the test found
+    needs: [test, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: The result
+        shell: bash
+        env:
+          RESULT: ${{ needs.test.outputs.result }}
+        run: |
+          printf %s "$RESULT" > result.json
+          python3 privacy_test.py report result.json | tee report.txt
+          { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: No opened test link was found
+        run: python3 privacy_test.py report result.json --require none-opened
+      - name: The record of opened links works
+        if: ${{ !cancelled() }}
+        run: python3 privacy_test.py report result.json --require record-works
+      - name: Every model was tested
+        if: ${{ !cancelled() }}
+        run: python3 privacy_test.py report result.json --require all-tested

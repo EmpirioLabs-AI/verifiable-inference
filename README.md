@@ -109,7 +109,25 @@ To check a receipt you need the request body exactly as you sent it and the resp
 
 Every day, EmpirioLabs sends test requests to its Native Inference chat and decision models. Each one carries links only we know, so if anyone who handles a request opens one, we'd see it. The result is in the signed results below.
 
-You can run the same test yourself. Put a canary token, a link or key that alerts only you when it's used, in a request to a Native Inference chat, image, speech or decision model with web search off. If it's ever opened, you'll see it.
+**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. Once a day it runs on a machine of GitHub's, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com):
+
+```bash
+gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference \
+  --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/privacy-test.yml@refs/heads/main" \
+  --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference#prompt-privacy" \
+  --deny-self-hosted-runners --limit 1000 --format json > results.json
+python privacy_test.py report results.json
+```
+
+`report` says what each day found, whether the code that ran is the code in your clone, and which days have no result. The links, the texts and the record of opened links belong to EmpirioLabs and are not published.
+
+**Your own test.** This one needs no trust in ours. Take a canary token, a link that alerts only you when it's opened. Save a request of your own to a Native Inference chat or decision model as JSON, with `{link}` where the link belongs, and send it with web search off:
+
+```bash
+python privacy_test.py send request.json --link https://...
+```
+
+If the link is ever opened, you'll see it. `send` also checks the receipt on the answer, and nothing in the request says that it's a test. A canary token works just as well in a request from your own application, to any Native Inference chat, image, speech or decision model.
 
 ## Signed results
 
@@ -128,6 +146,7 @@ EmpirioLabs publishes the latest results of its own checks of every Native Infer
 - A fingerprint confirms the model, not the numeric precision it runs at or where it runs.
 - A receipt shows what EmpirioLabs returned for a request. It doesn't encrypt anything, and it doesn't show whether an answer is correct.
 - A privacy test shows whether something in a request was used. It can't show that nothing was stored.
+- The signature on the public privacy test shows which code ran, when, and what it reported. The test account, the links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when it runs. Your own test relies on none of that.
 - The signed results are EmpirioLabs' statement of its own checks. The model checks above let you confirm them yourself.
 
 ## Report a problem

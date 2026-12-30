@@ -1,0 +1,2 @@
+Every signed result of the daily privacy test (privacy_test.py) names this file, so one command finds them all.
+README.md, "Prompt privacy", has the command. This file never changes.
