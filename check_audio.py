@@ -287,7 +287,7 @@ def _send(method, path, key, body=None, accept="application/json"):
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
                                               "Accept": accept, "User-Agent": check_receipt.USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=900) as response:
+        with check_receipt.response_to(request, 900) as response:
             return response.status, dict(response.headers.items()), response.read(), sent
     except urllib.error.HTTPError as error:
         raise Unanswered("HTTP %d: %s" % (error.code, error.read()[:300].decode("utf-8", "replace"))) from None

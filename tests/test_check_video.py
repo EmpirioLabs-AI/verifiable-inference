@@ -274,29 +274,6 @@ class Asking(unittest.TestCase):
         with self.assertRaises(cv.Unanswered):
             cv.poll(state, "key", lambda *a: (200, {"status": "failed", "error": {"message": "busy"}}, None, b"{}"))
 
-    def test_a_refused_request_is_sent_again_after_a_429_and_only_then(self):
-        answers = [cv.urllib.error.HTTPError("u", 429, "slow down", {}, io.BytesIO(b"")), FakeResponse(b'{"ok": 1}')]
-        sleeps = []
-
-        def urlopen(request, timeout):
-            answer = answers.pop(0)
-            if isinstance(answer, Exception):
-                raise answer
-            return answer
-        with mock.patch.object(cv.urllib.request, "urlopen", urlopen), mock.patch.object(cv.time, "sleep", sleeps.append):
-            status, data, _sent, _received = cv._send("POST", "/v1/videos/generations", "key", {"a": 1})
-        self.assertEqual((status, data, sleeps), (200, {"ok": 1}, [5]))
-
-
-class FakeResponse(io.BytesIO):
-    status = 200
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        return False
-
 
 class Wiring(unittest.TestCase):
     def test_check_model_runs_this_check_for_a_video_fingerprint(self):
@@ -310,6 +287,8 @@ class Wiring(unittest.TestCase):
             one.assert_called_once()
 
     def test_the_check_needs_only_the_standard_library(self):
+        if getattr(sys, "stdlib_module_names", None) is None:
+            self.skipTest("Python 3.10 or later lists the standard library")
         with open(os.path.join(ROOT, "check_video.py"), encoding="utf-8") as handle:
             tree = ast.parse(handle.read())
         top = set()

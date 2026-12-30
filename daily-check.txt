@@ -1,0 +1,2 @@
+Every signed result of the daily check (daily_check.py) names this file, so one command finds them all.
+README.md, "The daily check", has the command. This file never changes.

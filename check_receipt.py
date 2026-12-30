@@ -53,6 +53,7 @@ import json
 import os
 import sys
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -70,6 +71,8 @@ HEADER = "X-Receipt"
 WHITESPACE = b" \t\r\n"
 USABLE = ("current", "retired")  # a listed key in any other state signs nothing we accept
 STATEMENT_TYPE = "verification-statement"
+WAITS = 6  # how often a request that has to wait is sent again
+LONGEST_WAIT = 120  # seconds
 
 # ---------------------------------------------------------------------------------------------------------------
 # Ed25519 verification (RFC 8032, section 5.1.7) in plain integers. Verification handles no secret, so nothing here
@@ -321,14 +324,14 @@ def _listed(data):
 def live_keys():
     """The keys the API publishes."""
     request = urllib.request.Request(API + "/receipts/keys", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with response_to(request, 60) as response:
         return _listed(json.loads(response.read()))
 
 
 def live_statement():
     """The statement the API publishes now."""
     request = urllib.request.Request(API + "/verification", headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=60) as response:
+    with response_to(request, 60) as response:
         return json.loads(response.read())
 
 
@@ -342,12 +345,27 @@ def load_keys(source="pinned"):
         return _listed(json.load(handle))
 
 
+def response_to(request, timeout):
+    """The API's response to `request`. One it refuses because the account has sent too many (HTTP 429) was not run or
+    billed, so it is sent again after the wait the API names, unless that is longer than two minutes."""
+    for left in reversed(range(WAITS + 1)):
+        try:
+            return urllib.request.urlopen(request, timeout=timeout)
+        except urllib.error.HTTPError as error:
+            named = error.headers.get("Retry-After") or ""
+            wait = int(named) if named.isdigit() else 20
+            if error.code != 429 or wait > LONGEST_WAIT or not left:
+                raise
+            error.close()
+            time.sleep(wait + 1)
+
+
 def post(path, body, key, timeout=300):
     """Send one request; (the request bytes sent, the response bytes received)."""
     sent = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(API + path, data=sent, method="POST", headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json", "User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with response_to(request, timeout) as response:
         return sent, response.read()
 
 
@@ -362,7 +380,7 @@ def endpoints_of(model, key):
     request = urllib.request.Request(API + "/models/" + urllib.parse.quote(model, safe=""),
                                      headers={"Authorization": "Bearer " + key, "User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
+        with response_to(request, 60) as response:
             listed = json.loads(response.read()).get("supported_endpoints")
     except (OSError, ValueError, AttributeError):
         return []
@@ -453,8 +471,8 @@ def _statement(args):
     print("signed by EmpirioLabs: issued at %s (%s), key %s" % (
         time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime(issued)) if age is not None else issued,
         "%.1f hours ago" % age if age is not None else "no time", result.get("key_id")))
-    if args.max_age is not None and (age is None or age > args.max_age):
-        print("NOT CURRENT: issued more than %g hours ago" % args.max_age)
+    if args.max_age is not None and (age is None or not -0.2 <= age <= args.max_age):   # clocks may differ a little
+        print("NOT CURRENT: not issued in the last %g hours" % args.max_age)
         return 1
     privacy = result.get("privacy_test") if isinstance(result.get("privacy_test"), dict) else {}
     checks = result.get("fingerprint_check") if isinstance(result.get("fingerprint_check"), dict) else {}

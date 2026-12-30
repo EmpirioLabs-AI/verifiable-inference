@@ -149,6 +149,18 @@ class Asking(unittest.TestCase):
         self.assertEqual([b["temperature"] for b in api.sent], [1.0, 0.0, 1.0, 1.0, 1.0])
         self.assertEqual(verdict["same_first"], 1)
 
+    def test_a_server_error_is_tried_again_and_any_other_refusal_is_final(self):
+        for status, times in ((503, 4), (500, 4), (429, 1), (402, 1)):  # check_receipt.post waited for the 429
+            asked = []
+
+            def post(path, body, key, timeout):
+                asked.append(path)
+                raise cm.urllib.error.HTTPError("u", status, "x", {}, None)
+            cm.check_receipt.post = post
+            with mock.patch.object(cm.time, "sleep"), self.assertRaises(cm.urllib.error.HTTPError):
+                cm._post({}, "key")
+            self.assertEqual(asked, ["/chat/completions"] * times, status)
+
     def test_every_answer_receipt_is_checked_when_keys_are_given(self):
         cm.check_receipt.post = FakeAPI(lambda body: answer([entry("A", -0.1)]))
         asker = cm.Asker("m", {"system": "s"}, "key", [])

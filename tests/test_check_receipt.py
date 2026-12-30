@@ -2,13 +2,23 @@
 receipt covers, and that anything changed is refused). Run with: python -m unittest discover -s tests"""
 import base64
 import hashlib
+import io
 import json
 import os
 import sys
 import unittest
+import urllib.error
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import check_audio  # noqa: E402
+import check_image  # noqa: E402
+import check_mesh  # noqa: E402
+import check_ocr  # noqa: E402
 import check_receipt as rc  # noqa: E402
+import check_transcription  # noqa: E402
+import check_video  # noqa: E402
+import privacy_test  # noqa: E402
 
 # RFC 8032, section 7.1: TEST 1, TEST 2, TEST 3 and TEST SHA(abc): (public key, message, signature).
 RFC_8032 = [
@@ -216,6 +226,64 @@ class Receipts(unittest.TestCase):
         self.assertEqual(rc._listed({"keys": KEYS}), KEYS)
         self.assertEqual(rc._listed(KEYS), KEYS)
         self.assertEqual(rc._listed({"keys": "x"}), [])
+
+
+class Response(io.BytesIO):
+    status, headers = 200, {}
+
+
+class Refusals(unittest.TestCase):
+    """What a check does when the API refuses a request."""
+
+    def asked(self, send, *answers):
+        """(what `send` returned or raised, the seconds waited, how many requests went out), the API giving `answers`
+        in turn: a (status, headers) refusal, or the bytes of an answer."""
+        waits, answers, sent = [], list(answers), []
+
+        def urlopen(request, timeout):
+            sent.append(request)
+            answer = answers.pop(0) if len(answers) > 1 else answers[0]
+            if isinstance(answer, bytes):
+                return Response(answer)
+            raise urllib.error.HTTPError("u", answer[0], "refused", answer[1], io.BytesIO(b"slow down"))
+        with mock.patch.object(rc.urllib.request, "urlopen", urlopen), mock.patch.object(rc.time, "sleep", waits.append):
+            try:
+                return send(), waits, len(sent)
+            except Exception as error:
+                return error, waits, len(sent)
+
+    def post(self):
+        return rc.post("/x", {}, "key")
+
+    def test_a_request_over_the_rate_limit_is_sent_again_when_the_api_says(self):
+        for headers, wait in (({"Retry-After": "22"}, 23), ({"Retry-After": "120"}, 121), ({}, 21), ({"Retry-After": "soon"}, 21)):
+            self.assertEqual(self.asked(self.post, (429, headers), (429, headers), b"{}"), ((b"{}", b"{}"), [wait] * 2, 3))
+
+    def test_no_check_waits_for_ever_or_for_a_limit_of_a_day(self):
+        error, waits, sent = self.asked(self.post, (429, {"Retry-After": "60"}))
+        self.assertEqual((error.code, waits, sent), (429, [61] * rc.WAITS, rc.WAITS + 1))
+        error, waits, sent = self.asked(self.post, (429, {"Retry-After": "121"}))
+        self.assertEqual((error.code, waits, sent), (429, [], 1))
+
+    def test_any_other_refusal_is_final(self):
+        for status in (400, 401, 402, 500, 503):
+            error, waits, sent = self.asked(self.post, (status, {"Retry-After": "1"}))
+            self.assertEqual((error.code, waits, sent), (status, [], 1))
+
+    def test_every_check_waits_out_the_rate_limit(self):
+        for check in (check_audio, check_image, check_mesh, check_ocr, check_transcription, check_video):
+            for method in ("POST", "GET"):
+                answer, waits, sent = self.asked(lambda: check._send(method, "/v1/x", "key", {}), (429, {"Retry-After": "5"}), b"{}")
+                self.assertEqual((answer[0], waits, sent), (200, [6], 2), check.__name__)
+            error, waits, sent = self.asked(lambda: check._send("POST", "/v1/x", "key", {}), (429, {"Retry-After": "900"}))
+            self.assertIsInstance(error, check.Unanswered)
+            self.assertIn("HTTP 429: slow down", str(error))
+        for read, said, expected in (
+                (rc.live_keys, b'{"keys": [{"key_id": "a"}]}', [{"key_id": "a"}]),
+                (rc.live_statement, b'{"version": 1}', {"version": 1}),
+                (lambda: rc.endpoints_of("m", "key"), b'{"supported_endpoints": ["POST /v1/x"]}', ["POST /v1/x"]),
+                (privacy_test.catalog, b'{"data": [{"id": "m"}]}', [{"id": "m"}])):
+            self.assertEqual(self.asked(read, (429, {"Retry-After": "5"}), said), (expected, [6], 2))
 
 
 if __name__ == "__main__":

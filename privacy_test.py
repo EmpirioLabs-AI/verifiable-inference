@@ -6,6 +6,7 @@ handled the request read it.
     python privacy_test.py send request.json --link https://...     your own test
     python privacy_test.py run --result result.json                 the daily test
     python privacy_test.py report results.json                      what the daily test found
+    python privacy_test.py requests results.json --run 3            what one run sent, once that is published
 
 Python 3.9 or later, standard library only. `send` and `run` read the API key from EMPIRIOLABS_API_KEY.
 
@@ -18,29 +19,40 @@ Your own test
 The daily test
     .github/workflows/privacy-test.yml runs `run` once a day on GitHub's servers. It sends one request to every
     Native Inference chat and decision model at random moments, each with a link of its own in the text the model gets,
-    and checks the receipt on every answer. It also opens a link of its own at every address it uses, and each must be
-    recorded like any other. Then it reads which links were opened, of this run and of every run before it.
+    and checks the receipt on every answer. It also opens a link of its own at every address the test ever used, and
+    each must be recorded like any other. Then it reads which links were opened, of this run and of every run before it.
 
-    The links, the texts and the place that records an opened link are EmpirioLabs' and stay secret: `run` reads them
-    from PRIVACY_TEST_SETTINGS and prints none of them.
+    The links, the texts and the place that records an opened link are EmpirioLabs' and secret while they are in use:
+    `run` reads them from PRIVACY_TEST_SETTINGS and prints none of them.
 
-    The result is signed as a GitHub artifact attestation, which names the commit that ran. `gh attestation verify`
-    checks the signatures (README.md, "Prompt privacy", has the command), and `report` reads what it printed: what each
-    day found, whether the commit that ran holds the same code as your clone, and which days have no result. Every
-    signature is also in Sigstore's public log, where nobody can delete it, so `report` asks the log for all of them and
-    names every result that is missing from what GitHub gave you.
+    GitHub signs the result, naming the commit that ran (an artifact attestation). `gh attestation verify` checks the
+    signatures (README.md, "Prompt privacy", has the command), and `report` reads what it printed: what each day found,
+    whether the commit that ran holds the same code as your clone, and which days have no result. A run is also signed
+    when it starts, and every signature is in Sigstore's public log, where nobody can delete it, so `report` names every
+    run that has no result here, one that was cancelled too.
+
+The settings, published after use
+    Every result holds the SHA-256 of the settings it was made with (`settings_sha256`). When new settings replace them,
+    the old ones are published in privacy-test-settings/ as a file with that SHA-256, named after the runs that used
+    them: the key every link was drawn with, every text and every form of request. `requests` makes the requests of a
+    run again from it, and `report` says so when settings were replaced and not published. Later runs go on looking for
+    the links those settings made. From then on others can make those links too, so one that is first opened after its
+    settings were replaced is only counted (`opened_late`).
+
+    What stays secret is in the file as a SHA-256 (`hidden_sha256`): the names of the links' hosts, for which {host1}
+    stands, the address of the record of opened links, and the models left out, which every result names as not tested.
 
 The result
     {"version": 1, "date": ..., "run": <GitHub's number of the run>, "attempt": 1,
-     "requests": [{"model": ..., "answered": true, "receipt": "valid"}, ...],
+     "requests": [{"model": ..., "kind": "chat", "answered": true, "receipt": "valid"}, ...],
      "not_tested": [<Native Inference chat and decision models that got no request>],
-     "own_links_recorded": true, "links_since_run": 1, "links_opened": 0, "opened": [],
-     "links_sha256": ..., "settings_sha256": ...}
+     "own_links_recorded": true, "links_since_run": 1, "links_opened": 0, "opened": [], "opened_late": 0,
+     "settings_sha256": ...}
     `not_tested` counts the models the API lists and those with a fingerprint in this repository.
-    `opened` names each opened link by the run, the attempt and the place in that run's `requests` (from 1).
-    `links_opened` is null when the record could not be read.
-    `links_sha256` changes when the links are made another way: a run then finds none of the links sent before it.
-    `settings_sha256` changes with anything in the secret settings. With them, every request of a run can be made again.
+    `opened` names each opened link by the run, the attempt and the place in that run's `requests` (from 1). It stays
+    in every later result, and what is known of it is published in privacy-test-opened.json.
+    `links_opened` counts the links of every run since `links_since_run`, and is null when the record cannot be read.
+    `settings_sha256` changes with anything in the settings.
 """
 import argparse
 import base64
@@ -48,11 +60,11 @@ import datetime
 import hashlib
 import hmac
 import http.client
+import itertools
 import json
 import os
 import random
 import re
-import subprocess
 import sys
 import time
 import urllib.error
@@ -60,9 +72,21 @@ import urllib.request
 import zlib
 
 import check_receipt
+import signed_runs
 
 VERSION = 1
-FIRST_DAY = datetime.date(2026, 12, 30)   # the day of the first result
+SETTINGS = "privacy-test-settings"   # the folder of the settings that were replaced
+SETTINGS_FILE = re.compile(r"runs-([0-9]+)-to-([0-9]+)\.json")
+EXPLAINED = "privacy-test-opened.json"   # what is known of each opened link, once there is one
+HIDDEN = ("hosts", "hosts_before", "opened", "skip")   # what published settings give only the SHA-256 of
+DAILY = signed_runs.Daily(
+    workflow=".github/workflows/privacy-test.yml",
+    signed_file="sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482",   # privacy-test.txt
+    first_day=datetime.date(2026, 12, 30),
+    no_part=(".git", "LICENSE", "README.md", EXPLAINED, "scripts/", "tests/", "daily", "make_fingerprint.py",
+             "check_audio.py", "check_decision.py", "check_image.py", "check_mesh.py", "check_model.py", "check_ocr.py",
+             "check_transcription.py", "check_video.py"),
+    grows=("fingerprints/", SETTINGS + "/"))
 ENDPOINTS = {"chat": "/chat/completions", "decision": "/decisions"}
 FIELDS = {"chat": {"messages", "max_tokens", "temperature", "stream", "cache_salt"}, "decision": {"state", "questions"}}
 ATTEMPTS = 10   # how many attempts of one run, and
@@ -70,12 +94,7 @@ REQUESTS = 60   # how many requests of one attempt, can have sent a link
 BROWSER = {"User-Agent": "Mozilla/5.0"}
 CHOICE = re.compile(r"\[\[([^\[\]]*)\]\]")
 WORD = re.compile(r"\{([a-z]+)(\d?)\}")
-WORKFLOW = ".github/workflows/privacy-test.yml"
-SIGNED_FILE = "sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482"   # privacy-test.txt
-RUNS = "https://github.com/EmpirioLabs-AI/verifiable-inference/actions/runs/"
-LOG = "https://rekor.sigstore.dev/api/v1"
-RUN_FIELD = bytes.fromhex("060a2b0601040183bf300115")   # OID 1.3.6.1.4.1.57264.1.21, the run a certificate was made for
-NOT_CODE = (".git", "LICENSE", "README.md", "fingerprints/", "scripts/", "tests/")   # a run executes nothing in these
+ADDRESS = re.compile(r"https?://\{host([1-9])\}/[^{}]*\{token\}[^{}]*")   # of a link: the host is never written out
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -83,7 +102,7 @@ NOT_CODE = (".git", "LICENSE", "README.md", "fingerprints/", "scripts/", "tests/
 # ---------------------------------------------------------------------------------------------------------------
 def catalog():
     """Every model the API lists."""
-    with urllib.request.urlopen(check_receipt.API + "/models", timeout=60) as response:
+    with check_receipt.response_to(urllib.request.Request(check_receipt.API + "/models"), 60) as response:
         return json.loads(response.read())["data"]
 
 
@@ -100,21 +119,21 @@ def kind_of(model):
 
 
 def fingerprinted():
-    """The chat and decision models this repository holds a fingerprint of, whatever the API lists."""
-    folder = os.path.join(check_receipt.HERE, "fingerprints")
-    models = []
+    """{model: "chat" or "decision"} of those this repository holds a fingerprint of, whatever the API lists."""
+    folder, models = os.path.join(check_receipt.HERE, "fingerprints"), {}
+    kinds = {"chat-first-token": "chat", "decision": "decision"}
     for name in os.listdir(folder):
         if name.endswith(".json"):
             with open(os.path.join(folder, name), encoding="utf-8") as handle:
                 fingerprint = json.load(handle)
-            if fingerprint["kind"] in ("chat-first-token", "decision"):
-                models.append(fingerprint["model"])
+            if fingerprint["kind"] in kinds:
+                models[fingerprint["model"]] = kinds[fingerprint["kind"]]
     return models
 
 
 # ---------------------------------------------------------------------------------------------------------------
-# The requests: everything in them follows from the secret settings, the run and the place, so a run needs no list of
-# the links before it, and any request can be made again later
+# The requests: everything in them follows from the settings, the run and the place, so a run needs no list of the links
+# before it, and any request can be made again later
 # ---------------------------------------------------------------------------------------------------------------
 class Draw:
     """Choices only the secret key decides."""
@@ -131,10 +150,12 @@ class Draw:
 
 
 def check_settings(settings, run, attempt):
-    """Stop a run whose links could be guessed, or that a later run would not look for."""
+    """Stop a run whose links or texts could be known, or that a later run would not look for."""
+    addresses = [ADDRESS.fullmatch(address) for address in settings["links"]]
     if not (1 <= settings["since_run"] <= run and 1 <= attempt <= ATTEMPTS
             and len(settings["key"]) >= 64 and 16 <= settings["length"] <= 64 and len(set(settings["letters"])) >= 16
-            and settings["links"] and all(address.count("{token}") == 1 for address in settings["links"])):
+            and addresses and all(match and int(match.group(1)) <= len(settings["hosts"]) for match in addresses)
+            and not any(settings[name] == old[name] for _, old, _, _ in published() for name in ("key", "requests"))):
         raise ValueError("these settings do not make a test")
 
 
@@ -145,15 +166,22 @@ def token(settings, run, attempt, place):
     return "".join(letters[byte % len(letters)] for byte in drawn)
 
 
+def link_at(settings, address, one):
+    """The link with the token `one` at an address. Published settings hold no host, and {host1} stays."""
+    for number, host in enumerate(settings.get("hosts") or [], 1):
+        address = address.replace("{host%d}" % number, host)
+    return address.replace("{token}", one)
+
+
 def link_to(settings, run, attempt, place):
     address = Draw(settings, "address", run, attempt, place).one(settings["links"])
-    return address.replace("{token}", token(settings, run, attempt, place))
+    return link_at(settings, address, token(settings, run, attempt, place))
 
 
 def own_links(settings, run, attempt):
     """{token: link}, one at every address."""
     tokens = [token(settings, run, attempt, -place) for place in range(len(settings["links"]))]
-    return dict((one, address.replace("{token}", one)) for one, address in zip(tokens, settings["links"]))
+    return dict((one, link_at(settings, address, one)) for one, address in zip(tokens, settings["links"]))
 
 
 def fill(part, draw, words, link, kept):
@@ -203,23 +231,24 @@ def request_for(settings, run, attempt, place, model, kind):
 
 def post(path, body, key):
     """Send one request; (the request bytes sent, the response bytes received). It goes out as any Python program's
-    would, with no User-Agent that names this one."""
+    would, with no User-Agent that names this one. One the API refuses for its rate limit reached no model, and is sent
+    again when the API says."""
     sent = json.dumps(body).encode("utf-8")
     request = urllib.request.Request(check_receipt.API + path, data=sent, method="POST", headers={
         "Authorization": "Bearer " + key, "Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=300) as response:
+    with check_receipt.response_to(request, 300) as response:
         return sent, response.read()
 
 
 def ask(model, kind, body, key, keys):
     """Send one request and check the receipt on its answer. A request that got no answer may have been read all the
-    same, so it is never sent twice; one that was refused for the moment is, once."""
-    entry = {"model": model, "answered": False, "receipt": "none"}
+    same, so it is never sent twice; one the API answered with an error of its own is, once."""
+    entry = {"model": model, "kind": kind, "answered": False, "receipt": "none"}
     for last in (False, True):
         try:
             sent, received = post(ENDPOINTS[kind], body, key)
         except urllib.error.HTTPError as error:
-            if not last and (error.code == 429 or error.code >= 500):
+            if not last and error.code >= 500:
                 time.sleep(20)
                 continue
             return dict(entry, why="HTTP %d" % error.code)
@@ -241,13 +270,14 @@ def open_link(link):
 
 
 def recorded(settings):
-    """The token of every link recorded as opened, page by page."""
-    found, after = set(), 0
+    """{the token of a link: the number of the first record that it was opened}, page by page."""
+    found, after = {}, 0
     while True:
         request = urllib.request.Request(settings["opened"] + str(after), headers=BROWSER)
         with urllib.request.urlopen(request, timeout=60) as response:
             page = json.loads(response.read())
-        found.update(opened for _, opened in page["opened"])
+        for number, opened in page["opened"]:
+            found.setdefault(opened, number)
         if not page["more"]:
             return found
         last, after = after, max([after] + [number for number, _ in page["opened"]])
@@ -255,43 +285,86 @@ def recorded(settings):
             raise ValueError("the record says there is more and does not give it")
 
 
-def opened_links(settings, run, found):
-    """Which links of this run and of every run before it are in `found`."""
-    return [{"run": earlier, "attempt": attempt, "request": place}
-            for earlier in range(settings["since_run"], run + 1)
-            for attempt in range(1, ATTEMPTS + 1)
-            for place in range(1, REQUESTS + 1)
-            if token(settings, earlier, attempt, place) in found]
+def looked_for(settings, run):
+    """[(settings, first run, last run)] of every link a run looks for: those its own settings made, and those of the
+    published settings before them, back to the first that are missing or whose hosts are not known. `hosts_before`
+    gives the hosts of each and the number of the last record there was when they were replaced."""
+    chain = [(settings, settings["since_run"], run)]
+    for _, old, first, last in reversed(published()):
+        kept = settings["hosts_before"].get(str(first))
+        if last != chain[-1][1] - 1 or not kept:
+            break
+        chain.append((dict(old, hosts=kept["hosts"], last_record=kept["last_record"]), first, last))
+    return chain
+
+
+def opened_links(chain, found):
+    """(the links in `found`, how many more were first opened after their settings were replaced), oldest first."""
+    opened, late = [], 0
+    for settings, first, last in reversed(chain):
+        places = itertools.product(range(first, last + 1), range(1, ATTEMPTS + 1), range(1, REQUESTS + 1))
+        for run, attempt, place in places:
+            number = found.get(token(settings, run, attempt, place))
+            if number is None:
+                continue
+            if number <= settings.get("last_record", number):
+                opened.append({"run": run, "attempt": attempt, "request": place})
+            else:
+                late += 1
+    return opened, late
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# The settings
+# ---------------------------------------------------------------------------------------------------------------
+def read_settings(text):
+    """The settings, from PRIVACY_TEST_SETTINGS."""
+    return json.loads(zlib.decompress(base64.b64decode(text)))
+
+
+def shown(settings):
+    """The settings as the file that is published once new ones replace them, in their own order, which the draws
+    follow."""
+    hidden = check_receipt.canonical_json(dict((name, settings[name]) for name in HIDDEN))
+    said = dict((name, value) for name, value in settings.items() if name not in HIDDEN)
+    said["hidden_sha256"] = hashlib.sha256(hidden).hexdigest()
+    return (json.dumps(said, ensure_ascii=False, indent=1) + "\n").encode("utf-8")
+
+
+def settings_sha256(settings):
+    return hashlib.sha256(shown(settings)).hexdigest()
+
+
+def links_sha256(settings):
+    """What the results before run 5 hold of their links, whose `settings_sha256` covers the hosts' names too."""
+    made_of = json.dumps([settings[name] for name in ("key", "letters", "length")])
+    return hashlib.sha256(made_of.encode("ascii")).hexdigest()
+
+
+def published():
+    """[(the file's SHA-256, its settings, the first run and the last that used them)], oldest first."""
+    folder, files = os.path.join(check_receipt.HERE, SETTINGS), []
+    for match in filter(None, map(SETTINGS_FILE.fullmatch, os.listdir(folder) if os.path.isdir(folder) else [])):
+        with open(os.path.join(folder, match.group()), "rb") as handle:
+            said = handle.read()
+        files.append((hashlib.sha256(said).hexdigest(), json.loads(said), int(match.group(1)), int(match.group(2))))
+    return sorted(files, key=lambda one: one[2])
 
 
 # ---------------------------------------------------------------------------------------------------------------
 # One run
 # ---------------------------------------------------------------------------------------------------------------
-def utc_today():
-    return datetime.datetime.now(datetime.timezone.utc).date()
-
-
-def read_settings(text):
-    """(the settings, the SHA-256 of what they say) from PRIVACY_TEST_SETTINGS."""
-    said = zlib.decompress(base64.b64decode(text))
-    return json.loads(said), hashlib.sha256(said).hexdigest()
-
-
-def links_sha256(settings):
-    """A name for the way these settings make links, which gives none of them away."""
-    made_of = json.dumps([settings[name] for name in ("key", "letters", "length")])
-    return hashlib.sha256(made_of.encode("ascii")).hexdigest()
-
-
-def run_test(settings, settings_sha256, run, attempt, key, keys):
+def run_test(settings, run, attempt, key, keys):
     check_settings(settings, run, attempt)
-    today = utc_today().isoformat()
+    chain, today = looked_for(settings, run), signed_runs.utc_today().isoformat()
     chance = random.SystemRandom()
     listed = sorted((model["id"], kind_of(model)) for model in catalog() if kind_of(model))
     covered = [one for one in listed if not any(word in one[0] for word in settings["skip"])][:REQUESTS]
     known = set(model for model, _ in listed) | set(fingerprinted())
     bodies = [request_for(settings, run, attempt, place, *one) for place, one in enumerate(covered, 1)]
-    own = own_links(settings, run, attempt)
+    own = {}
+    for made, _, _ in chain:
+        own.update(own_links(made, run, attempt))
     for link in own.values():
         open_link(link)
 
@@ -308,12 +381,12 @@ def run_test(settings, settings_sha256, run, attempt, key, keys):
         found = recorded(settings)
     except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError):
         found = None
-    opened = None if found is None else opened_links(settings, run, found)
+    opened, late = opened_links(chain, found or {})
     return {"version": VERSION, "date": today, "run": run, "attempt": attempt, "requests": entries,
             "not_tested": sorted(known - set(model for model, _ in covered)),
-            "own_links_recorded": found is not None and set(own) <= found,
-            "links_since_run": settings["since_run"], "links_opened": None if opened is None else len(opened),
-            "opened": opened or [], "links_sha256": links_sha256(settings), "settings_sha256": settings_sha256}
+            "own_links_recorded": found is not None and set(own) <= set(found),
+            "links_since_run": chain[-1][1], "links_opened": None if found is None else len(opened), "opened": opened,
+            "opened_late": late, "settings_sha256": settings_sha256(settings)}
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -330,8 +403,21 @@ def untested(result):
             "%s: no request" % model for model in result["not_tested"]]
 
 
+def explained():
+    """{(run, attempt, request): what is known of it} of the opened links in privacy-test-opened.json."""
+    try:
+        with open(os.path.join(check_receipt.HERE, EXPLAINED), encoding="utf-8") as handle:
+            return dict(((one["run"], one["attempt"], one["request"]), one["known"]) for one in json.load(handle))
+    except FileNotFoundError:
+        return {}
+
+
+def place_of(link):
+    return link["run"], link["attempt"], link["request"]
+
+
 REQUIREMENTS = {
-    "none-opened": lambda result: not result["links_opened"],
+    "none-newly-opened": lambda result: set(map(place_of, result["opened"])) <= set(explained()),
     "record-works": lambda result: result["own_links_recorded"] and result["links_opened"] is not None,
     "all-tested": lambda result: bool(tested(result)) and not untested(result),
 }
@@ -341,7 +427,13 @@ def described(result):
     count = result["links_opened"]
     lines = ["%s, run %d: test links opened since run %d: %s" % (
         result["date"], result["run"], result["links_since_run"], "COULD NOT BE READ" if count is None else count)]
-    lines += ["  opened: request %(request)d of run %(run)d, attempt %(attempt)d" % link for link in result["opened"]]
+    known = explained()
+    lines += ["  opened: request %d of run %d, attempt %d: %s" % (
+        link["request"], link["run"], link["attempt"], known.get(place_of(link)) or "NEW, not explained yet")
+        for link in result["opened"]]
+    if result.get("opened_late"):
+        lines.append("  links first opened after their settings were replaced, when others could make them too: %d" % (
+            result["opened_late"]))
     lines.append("  tested, each answer with a valid receipt: %s" % (", ".join(tested(result)) or "none"))
     lines += ["  not tested: " + line for line in untested(result)]
     if not result["own_links_recorded"]:
@@ -349,75 +441,35 @@ def described(result):
     return lines
 
 
-def changed_since(commit):
-    """The files here that differ from `commit`, of those a run executes. None when git cannot tell."""
-    try:
-        done = subprocess.run(["git", "-C", check_receipt.HERE, "diff", "--name-only", commit, "--"],
-                              capture_output=True, text=True)
-    except OSError:
-        return None
-    if done.returncode:
-        return None
-    return [name for name in done.stdout.splitlines() if name == WORKFLOW or not name.startswith(NOT_CODE)]
+def settings_of(result, files):
+    """(which file of `files` holds the settings a result was made with, what of them the result signed), or None."""
+    for one in files:
+        if one[0] == result["settings_sha256"]:
+            return one, "links and texts"
+        if result["run"] < 5 and links_sha256(one[1]) == result["links_sha256"]:
+            return one, "links"
+    return None
 
 
-def ran(certificate):
-    """Which code gave a result, from the certificate its signature came with."""
-    commit = certificate["sourceRepositoryDigest"]
-    changed = changed_since(commit)
-    if certificate["buildSignerDigest"] != commit:
-        said = "NOT the same code as here: its workflow is from commit " + certificate["buildSignerDigest"]
-    elif changed is None:
-        said = "to compare its code with this code, run `report` in a git clone that holds it"
-    elif changed:
-        said = "NOT the same code as here: " + ", ".join(changed)
-    else:
-        said = "the same code as here"
-    return ["  commit %s, %s" % (commit, said), "  " + certificate["runInvocationURI"]]
+def left_out(result, before):
+    """The opened links that the results in `before` name and this one, which could read the record, does not."""
+    named = set(place_of(link) for one in before for link in one["opened"]) - set(map(place_of, result["opened"]))
+    return ["  CHANGED: an earlier result names request %d of run %d, attempt %d as opened, and this one does not" % (
+        request, run, attempt) for run, attempt, request in sorted(named) if result["links_opened"] is not None]
 
 
-def signed_results(verified):
-    """[(result, certificate)], oldest first, from what `gh attestation verify --format json` printed. A result's date
-    is the day its signature was logged."""
-    results = []
-    for one in (attestation["verificationResult"] for attestation in verified):
-        logged = min(datetime.datetime.fromisoformat(stamp["timestamp"].replace("Z", "+00:00"))
-                     for stamp in one["verifiedTimestamps"])
-        day = logged.astimezone(datetime.timezone.utc).date().isoformat()
-        results.append((dict(one["statement"]["predicate"], date=day), one["signature"]["certificate"]))
-    return sorted(results, key=lambda pair: (pair[0]["run"], pair[0]["attempt"]))
-
-
-def days_without(results, today):
-    """Every day from the first day to yesterday that has no result."""
-    days = set(result["date"] for result in results)
-    every = [(FIRST_DAY + datetime.timedelta(days=n)).isoformat() for n in range((today - FIRST_DAY).days)]
-    return [day for day in every if day not in days]
-
-
-def ask_log(path, question):
-    request = urllib.request.Request(LOG + path, data=json.dumps(question).encode("ascii"), method="POST",
-                                     headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=60) as response:
-        return json.loads(response.read())
-
-
-def run_of(verifier):
-    """The page of the GitHub run that signed, from the certificate a log entry holds."""
-    pem = re.search(b"-----BEGIN CERTIFICATE-----(.+?)-----END", base64.b64decode(verifier), re.S)
-    field = base64.b64decode(pem.group(1)).partition(RUN_FIELD)[2] if pem else b""
-    return field[4:4 + field[3]].decode("ascii", "replace") if len(field) > 4 else ""   # 04, length, 0c, length, text
-
-
-def logged_runs():
-    """The page of every run of this repository that ever signed a result, from Sigstore's public log."""
-    names, runs = sorted(set(ask_log("/index/retrieve", {"hash": SIGNED_FILE}))), set()
-    for start in range(0, len(names), 10):   # the log gives ten at a time
-        for entries in ask_log("/log/entries/retrieve", {"entryUUIDs": names[start:start + 10]}):
-            for entry in entries.values():
-                spec = json.loads(base64.b64decode(entry["body"]))["spec"]
-                runs.update(run_of(one["verifier"]) for one in spec.get("signatures") or [])
-    return set(run for run in runs if run.startswith(RUNS))   # anyone can sign the same file and be in the log
+def about_settings(result, before, newest, files):
+    """What became of the links and texts of a result, `before` being the result before it and `newest` the last one."""
+    held, lines = settings_of(result, files), []
+    if held:
+        lines.append("  its %s are published: %s/runs-%d-to-%d.json" % (held[1], SETTINGS, held[0][2], held[0][3]))
+    elif result["settings_sha256"] != newest["settings_sha256"]:
+        lines.append("  its links and texts were replaced and are NOT in %s/" % SETTINGS)
+    if before and result["settings_sha256"] != before["settings_sha256"] and not settings_of(before, files):
+        lines.append("  CHANGED: the settings of the runs before this one were replaced and are not published")
+    if before and result["links_since_run"] > before["links_since_run"]:
+        lines.append("  CHANGED: links that runs before this one sent are no longer looked for")
+    return lines
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -430,8 +482,7 @@ def _run(args):
     key, keys = check_receipt.api_key().strip(), check_receipt.load_keys()
     run, attempt = int(os.environ["GITHUB_RUN_NUMBER"]), int(os.environ["GITHUB_RUN_ATTEMPT"])
     try:
-        settings, settings_sha256 = read_settings(text)
-        result = run_test(settings, settings_sha256, run, attempt, key, keys)
+        result = run_test(read_settings(text), run, attempt, key, keys)
     except Exception as error:  # an error's text can hold a link, so only its kind is printed
         sys.exit("The test could not run: %s" % type(error).__name__)
     with open(args.result, "w", encoding="utf-8") as handle:
@@ -441,30 +492,42 @@ def _run(args):
 
 
 def _report(args):
-    with open(args.result, "rb") as handle:
-        said = json.loads(handle.read())
-    if isinstance(said, dict):
-        results = [said]
-        print("\n".join(described(said)))
-    else:
-        signed = signed_results(said)
-        results = [result for result, _ in signed]
-        looked_for = None
-        for result, certificate in signed:
-            print("\n".join(described(result) + ran(certificate)))
-            before, looked_for = looked_for, (result["links_sha256"], result["links_since_run"])
-            if before not in (None, looked_for):
-                print("  CHANGED: links that runs before this one sent are no longer looked for")
-        print("days without a result: %s" % (", ".join(days_without(results, utc_today())) or "none"))
-        try:
-            logged = logged_runs()
-        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
-            print("results missing here: not known, Sigstore's public log could not be read")
-        else:
-            gone = sorted(logged - set(certificate["runInvocationURI"] for _, certificate in signed))
-            print("results missing here: %s (Sigstore's public log has %d)" % (
-                ", ".join(gone) or "none", len(logged)))
+    signed, files = signed_runs.read(args.result), published()
+    results = [result for result, _ in signed]
+    for place, (result, certificate) in enumerate(signed):
+        lines = described(result)
+        if certificate:
+            before = results[place - 1] if place else None
+            lines += left_out(result, results[:place]) + DAILY.ran(certificate)
+            lines += about_settings(result, before, results[-1], files)
+        print("\n".join(lines))
+    if not (signed and signed[0][1] is None):
+        print("\n".join(DAILY.missing(signed)))
+    if signed and signed[0][1]:
+        print("links and texts still in use, published when new ones replace them: those since run %d" % next(
+            result["run"] for result in results if result["settings_sha256"] == results[-1]["settings_sha256"]))
     return 0 if results and (not args.require or all(map(REQUIREMENTS[args.require], results))) else 1
+
+
+def _requests(args):
+    files, kinds, code = published(), fingerprinted(), 1
+    for result, _ in signed_runs.read(args.result):
+        if result["run"] != args.run:
+            continue
+        held = settings_of(result, files)
+        if not held:
+            sys.exit("The settings of run %d are not published in %s/." % (args.run, SETTINGS))
+        print("Run %d, attempt %d, of %s. Its %s are the ones the signed result names." % (
+            result["run"], result["attempt"], result["date"], held[1]))
+        for place, entry in enumerate(result["requests"], 1):
+            kind = entry.get("kind") or kinds[entry["model"]]
+            body = request_for(held[0][1], result["run"], result["attempt"], place, entry["model"], kind)
+            print("\nrequest %d, POST /v1%s" % (place, ENDPOINTS[kind]))
+            print(json.dumps(body, ensure_ascii=False, indent=1))
+        code = 0
+    if code:
+        print("There is no result of run %d in %s." % (args.run, args.result))
+    return code
 
 
 def _send(args):
@@ -490,13 +553,16 @@ def main(argv=None):
     one.add_argument("request", help="a JSON file: the request, with {link} where the link belongs")
     one.add_argument("--link", required=True, help="a link that tells only you when it is opened")
     one.add_argument("--keys", default="pinned", help="pinned (default), live, or a keys JSON file")
-    two = sub.add_parser("run", help="the daily test, as " + WORKFLOW + " runs it")
+    two = sub.add_parser("run", help="the daily test, as " + DAILY.workflow + " runs it")
     two.add_argument("--result", required=True, help="the file to write the result to")
     three = sub.add_parser("report", help="say what the daily test found")
     three.add_argument("result", help="a result of `run`, or what `gh attestation verify --format json` printed")
     three.add_argument("--require", choices=sorted(REQUIREMENTS), help="exit 1 when this is not so")
+    four = sub.add_parser("requests", help="make the requests of a run again, once its settings are published")
+    four.add_argument("result", help="what `gh attestation verify --format json` printed")
+    four.add_argument("--run", type=int, required=True, help="GitHub's number of the run, as `report` prints it")
     args = parser.parse_args(argv)
-    return {"send": _send, "run": _run, "report": _report}[args.command](args)
+    return {"send": _send, "run": _run, "report": _report, "requests": _requests}[args.command](args)
 
 
 if __name__ == "__main__":

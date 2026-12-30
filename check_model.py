@@ -66,7 +66,7 @@ SAMPLES = 4
 # weighted gap. When such questions alone could meet the first-token rule, only the other alternatives can tell two
 # models apart, so the fingerprint needs a limit on them (`tail_gap`) before the check can say it matches.
 NEAR_CERTAIN = -0.01
-RETRY_STATUSES = (429, 500, 502, 503, 504)
+RETRY_STATUSES = (500, 502, 503, 504)
 
 
 def load_fingerprint(path):
@@ -109,7 +109,7 @@ def _post(body, key):
 
 class Asker:
     """Sends a check's requests and keeps every answer's receipt verdict. `post(body, key)` returns (the request bytes
-    sent, the response bytes received); the default retries a rate limit or a server error a few times."""
+    sent, the response bytes received); the default waits out a rate limit and retries a server error a few times."""
 
     def __init__(self, model, fingerprint, key, keys, post=None):
         self.model, self.fingerprint, self.key, self.keys = model, fingerprint, key, keys

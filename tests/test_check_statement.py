@@ -122,10 +122,10 @@ class Statement(unittest.TestCase):
 
 
 class MaxAge(unittest.TestCase):
-    def test_a_statement_issued_longer_ago_than_max_age_is_not_current_and_a_recent_one_passes(self):
+    def test_a_statement_not_issued_within_max_age_is_not_current_and_a_recent_one_passes(self):
         import time
 
-        for hours, expected in ((30, 1), (0.1, 0)):
+        for hours, expected in ((30, 1), (0.1, 0), (-0.1, 0), (-1, 1)):   # clocks differ a little
             statement = signed(dict(copy.deepcopy(FACTS), issued_at=int(time.time() - hours * 3600)))
             with tempfile.TemporaryDirectory() as folder:
                 keys, saved = os.path.join(folder, "keys.json"), os.path.join(folder, "statement.json")

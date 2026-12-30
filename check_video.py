@@ -76,7 +76,6 @@ POSITIONS = (0.25, 0.5, 0.75, 1.0)
 JOB_WAIT_SECONDS = 4200
 POLL_SECONDS = 10
 RUNNING = ("queued", "processing", "running", "pending", "in_progress")
-REFUSED_AGAIN = (5, 15, 30)  # waits after a 429 before the request is sent again (a 429 is never a job)
 MADE_WITH = ("the pipeline published with the weights, on cuda", "the pipeline published with the weights, on cpu",
              "the reference code published with the weights, on cuda",
              "the reference code published with the weights, on cpu")
@@ -269,22 +268,17 @@ class Unanswered(Exception):
 
 def _send(method, path, key, body=None):
     sent = None if body is None else json.dumps(body).encode()
-    for attempt in range(len(REFUSED_AGAIN) + 1):
-        request = urllib.request.Request(ORIGIN + path, data=sent, method=method,
-                                         headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
-                                                  "User-Agent": check_receipt.USER_AGENT})
-        try:
-            with urllib.request.urlopen(request, timeout=600 if method == "POST" else 120) as response:
-                received = response.read()
-                return response.status, json.loads(received), sent, received
-        except urllib.error.HTTPError as error:
-            if error.code == 429 and attempt < len(REFUSED_AGAIN):
-                time.sleep(REFUSED_AGAIN[attempt])
-                continue
-            raise Unanswered("HTTP %d: %s" % (error.code, error.read()[:300].decode("utf-8", "replace"))) from None
-        except (OSError, ValueError) as error:
-            raise Unanswered("%s: %s" % (type(error).__name__, error)) from None
-    raise Unanswered("the API kept refusing the request (HTTP 429)")
+    request = urllib.request.Request(ORIGIN + path, data=sent, method=method,
+                                     headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                              "User-Agent": check_receipt.USER_AGENT})
+    try:
+        with check_receipt.response_to(request, 600 if method == "POST" else 120) as response:
+            received = response.read()
+            return response.status, json.loads(received), sent, received
+    except urllib.error.HTTPError as error:
+        raise Unanswered("HTTP %d: %s" % (error.code, error.read()[:300].decode("utf-8", "replace"))) from None
+    except (OSError, ValueError) as error:
+        raise Unanswered("%s: %s" % (type(error).__name__, error)) from None
 
 
 def start_image(folder, image):

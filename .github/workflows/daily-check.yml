@@ -1,0 +1,131 @@
+name: Daily check
+# Runs daily_check.py once a day on GitHub's servers and signs the result as a
+# GitHub artifact attestation: it names this workflow and the commit that ran,
+# and holds the result itself. README.md, "The daily check", has the command
+# that checks it.
+#
+# GitHub starts scheduled runs late, often by hours. The second time of day runs
+# only when the first did not pass.
+on:
+  schedule:
+    - cron: '41 3 * * *'
+    - cron: '17 9 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+# One run at a time. A new run never cancels one that has started.
+concurrency:
+  group: daily-check
+  cancel-in-progress: false
+
+jobs:
+  due:
+    name: Is today's check still to run
+    if: github.repository_owner == 'EmpirioLabs-AI' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read # today's runs of this workflow
+      id-token: write # the identity GitHub gives this run, which signs that it starts
+      attestations: write # keeps what was signed
+    outputs:
+      due: ${{ steps.today.outputs.due }}
+    steps:
+      - name: Look for a run of today that passed
+        id: today
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          done=0
+          if [ "$EVENT" = schedule ]; then
+            done=$(gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/daily-check.yml/runs" \
+              -f branch=main -f status=success -f created=">=$(date -u +%FT00:00:00Z)" --jq .total_count)
+          fi
+          echo "Runs of today that passed: $done"
+          if [ "$done" = 0 ]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
+      # Before anything is known of the result: Sigstore's public log keeps this
+      # signature, so a run that is stopped later still shows.
+      - name: Sign that the check starts
+        if: steps.today.outputs.due == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: daily-check.txt
+          subject-digest: sha256:56df998217ddd452cbd2456d1ccc748ab498cfaf6dbbc0184a7ca8c46b68ce59
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/start/v1
+          predicate: '{"run": ${{ github.run_number }}, "attempt": ${{ github.run_attempt }}}'
+
+  # The only job that holds the API key runs no action, only this repository's
+  # own code.
+  check:
+    name: Run the check
+    needs: due
+    if: needs.due.outputs.due == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    environment: daily-check # open to main only
+    outputs:
+      result: ${{ steps.run.outputs.result }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: Run the check
+        id: run
+        env:
+          EMPIRIOLABS_API_KEY: ${{ secrets.EMPIRIOLABS_API_KEY }}
+        run: |
+          python3 daily_check.py run --result result.json
+          echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign the result
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write # the identity GitHub gives this run, which signs the result
+      attestations: write # keeps the signed result
+    steps:
+      - name: Sign the result
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: daily-check.txt
+          subject-digest: sha256:56df998217ddd452cbd2456d1ccc748ab498cfaf6dbbc0184a7ca8c46b68ce59
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/daily-check/v1
+          predicate: ${{ needs.check.outputs.result }}
+
+  result:
+    name: What the check found
+    needs: [check, sign]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+      - name: The result
+        shell: bash
+        env:
+          RESULT: ${{ needs.check.outputs.result }}
+        run: |
+          printf %s "$RESULT" > result.json
+          python3 daily_check.py report result.json | tee report.txt
+          { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Every chat and decision model matches its fingerprint
+        run: python3 daily_check.py report result.json --require models-match
+      - name: Every fingerprint's weights are public
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require weights-public
+      - name: The receipt keys are the ones published here
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require keys-same
+      - name: EmpirioLabs' own results are signed and current
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require statement-signed

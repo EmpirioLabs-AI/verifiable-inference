@@ -1,7 +1,7 @@
 """Offline tests of the published files: every fingerprint names public weights exactly and holds only what its kind's
 check needs, a mirror is a public copy under empiriolabsai at an exact revision, the clips beside a transcription
-fingerprint are the files it records, the key list is consistent, and the README lists every fingerprint. Run with:
-python -m unittest discover -s tests"""
+fingerprint are the files it records, the key list is consistent, the privacy test's published settings are whole, in a
+row and name no host, and the README lists every fingerprint. Run with: python -m unittest discover -s tests"""
 import base64
 import hashlib
 import json
@@ -13,6 +13,9 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, ROOT)
+import privacy_test  # noqa: E402
+
 FINGERPRINTS = os.path.join(ROOT, "fingerprints")
 KEYS = os.path.join(ROOT, "keys", "receipt-keys.json")
 # Every kind: the fields a file may hold, and the ones it must.
@@ -361,6 +364,42 @@ class Keys(unittest.TestCase):
             self.assertIn(key["status"], ("current", "retired"))
         self.assertEqual(sum(1 for key in keys if key["status"] == "current"), 1)
         self.assertEqual(len({key["key_id"] for key in keys}), len(keys))
+
+
+class PrivacyTest(unittest.TestCase):
+    """What the privacy test publishes: the settings of the runs that are over, and what is known of an opened link."""
+    FOLDER = os.path.join(ROOT, privacy_test.SETTINGS)
+    FIELDS = ["key", "since_run", "minutes", "letters", "length", "links", "words", "requests", "hidden_sha256"]
+
+    def test_the_settings_of_every_run_from_the_first_are_there_once_and_no_file_is_anything_else(self):
+        published = privacy_test.published()
+        self.assertEqual(len(published), len(os.listdir(self.FOLDER) if os.path.isdir(self.FOLDER) else []))
+        next_run = 1
+        for _, settings, first, last in published:
+            self.assertEqual((first, settings["since_run"]), (next_run, next_run))
+            self.assertGreaterEqual(last, first)
+            next_run = last + 1
+        self.assertEqual(len({settings["key"] for _, settings, _, _ in published}), len(published))
+
+    def test_settings_name_no_host_and_say_what_they_keep_back(self):
+        for _, settings, first, last in privacy_test.published():
+            self.assertEqual(sorted(settings), sorted(self.FIELDS))
+            self.assertRegex(settings["hidden_sha256"], HEX64)
+            for address in settings["links"]:
+                self.assertRegex(address, privacy_test.ADDRESS)
+            with open(os.path.join(self.FOLDER, "runs-%d-to-%d.json" % (first, last)), "rb") as handle:
+                said = handle.read().decode("utf-8")
+            self.assertEqual(said, json.dumps(settings, ensure_ascii=False, indent=1) + "\n")
+            self.assertEqual(re.findall(r"https?://(?!\{host[1-9]\}/)", said), [])
+
+    def test_an_opened_link_is_named_with_what_is_known_of_it(self):
+        path = os.path.join(ROOT, privacy_test.EXPLAINED)
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                for one in json.load(handle):
+                    self.assertEqual(set(one), {"run", "attempt", "request", "known"})
+                    self.assertTrue(one["known"].strip())
+            self.assertTrue(privacy_test.explained())
 
 
 class Readme(unittest.TestCase):

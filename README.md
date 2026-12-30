@@ -9,7 +9,7 @@
 
 # Verifiable inference on EmpirioLabs AI
 
-Check which model answered and that EmpirioLabs served it, for the models EmpirioLabs runs on GPU infrastructure it manages, and verify the signed results of EmpirioLabs' own fingerprint checks and prompt privacy test.
+Check which model answered and that EmpirioLabs served it, for the models EmpirioLabs runs on GPU infrastructure it manages, and verify the results of the checks and the prompt privacy test that GitHub runs and signs every day.
 
 <p>
   <a href="https://docs.empiriolabs.ai/verifiable-inference"><img alt="Documentation" src="https://img.shields.io/badge/Docs-Verifiable%20inference-0a66c2?style=flat-square"></a>
@@ -23,6 +23,14 @@ Two checks that need nothing beyond Python itself (a video check also needs ffmp
 
 - **Check a response.** Successful answers from Native Inference models come with a receipt signed by EmpirioLabs (the exceptions are under [What the checks cover](#what-the-checks-cover)): chat, completions, Responses, Messages and Gemini requests, transcription, decisions, OCR, and image, video, audio, speech and 3D generation. `check_receipt.py` confirms the signature and that the receipt covers the exact request body and response, and any downloaded file whose SHA-256 the answer lists.
 - **Check a model.** `check_model.py` sends the live API fixed test requests and compares the answers with the model's fingerprint, made once from its public weights (for three speech and music models, recorded from the model we serve). It usually takes a few minutes, and you don't run any model yourself.
+
+| What you can check | With | Who runs it | Who signs the result |
+| --- | --- | --- | --- |
+| An answer came from EmpirioLabs, unchanged | Its [receipt](#receipts) | You, for any answer | EmpirioLabs, on every answer |
+| A model is the public model it's said to be | Its [fingerprint](#fingerprints) | You, at any time. GitHub, every day, for each chat and decision model | GitHub ([the daily check](#the-daily-check)) |
+| The weights each fingerprint names are public | The SHA-256 of every weight file on Hugging Face | GitHub, every day | GitHub ([the daily check](#the-daily-check)) |
+| Whether anyone opens a link inside a prompt | The [privacy test](#prompt-privacy) | You, with your own link. GitHub, every day | GitHub |
+| What EmpirioLabs' own checks found | The [signed results](#signed-results) | EmpirioLabs, every day | EmpirioLabs, with a copy in each daily check |
 
 ## Get started
 
@@ -105,11 +113,34 @@ A receipt is a JSON object signed with Ed25519:
 
 To check a receipt you need the request body exactly as you sent it and the response exactly as you received it.
 
+## The daily check
+
+GitHub runs [`daily_check.py`](daily_check.py) on its own servers once a day and signs the result. The signed result is a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations): it holds everything the check found and names the exact commit that ran. The program checks that:
+
+- every chat and decision model matches its fingerprint, with a valid receipt on every answer;
+- Hugging Face holds the weight files of every fingerprint with the same SHA-256, and the parts some models take from other repositories, and the API names the same repository and revision for the model;
+- the receipt keys the API publishes are the ones in this repository;
+- EmpirioLabs' [own results](#signed-results) are signed and current. Each daily result keeps a full copy of them.
+
+Every daily result is signed for one small file of this repository, `daily-check.txt`, so a single command finds them all and checks their signatures. It needs the [GitHub CLI](https://cli.github.com), signed in to any GitHub account:
+
+```bash
+gh attestation verify daily-check.txt --repo EmpirioLabs-AI/verifiable-inference \
+  --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/daily-check.yml@refs/heads/main" \
+  --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/daily-check/v1" \
+  --deny-self-hosted-runners --limit 1000 --format json > daily.json
+python daily_check.py report daily.json
+```
+
+`report` says what each day found, whether the code that ran is the code in your clone (`git diff <commit>` shows any change), and which days have no result.
+
+Every run is also signed when it starts, before anything is known of its result, and [Sigstore's public log](https://docs.sigstore.dev/logging/overview/) keeps every signature, where nobody can delete it. So `report` also names each run that has no result: one that was stopped, one whose result was deleted, or one that is still running.
+
 ## Prompt privacy
 
 Every day, EmpirioLabs sends test requests to its Native Inference chat and decision models. Each one carries links only we know, so if anyone who handles a request opens one, we'd see it. The result is in the signed results below.
 
-**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. It runs once a day on GitHub's servers, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com), signed in to any GitHub account:
+**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. GitHub runs it once a day and signs the result, as for the daily check. It sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened, that day's and those of every day before. Check every result:
 
 ```bash
 gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference \
@@ -119,9 +150,15 @@ gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inferenc
 python privacy_test.py report results.json
 ```
 
-`report` says what each day found, whether the code that ran is the code in your clone, and which days have no result. Every signature is also kept in [Sigstore's public log](https://docs.sigstore.dev/logging/overview/), where nobody can delete it, so `report` names any result that's missing from GitHub.
+`report` says the same things as for the daily check. An opened link stays in every later result, and `report` says so if one leaves it out. What is known about an opened link is published in `privacy-test-opened.json`.
 
-The links, the texts and the record of opened links belong to EmpirioLabs and are not published.
+**Its links and texts.** The ones in use are secret, and every result holds their SHA-256. When new ones replace them, the old ones are published in `privacy-test-settings/`, and `report` compares what was published with what was signed. The test goes on looking for the old links. Because anyone can make those links once they are published, one that is first opened after that is counted separately. With the published file you can print every request a run sent:
+
+```bash
+python privacy_test.py requests results.json --run 5
+```
+
+The names of the links' hosts are not published, and `{host1}` stands in their place. The record of opened links isn't published either.
 
 **Your own test.** This one needs no trust in ours. Take a canary token, a link that alerts only you when it's opened. Save a request of your own to a Native Inference chat or decision model as JSON, with `{link}` where the link belongs, and send it with web search off:
 
@@ -135,7 +172,7 @@ If the link is ever opened, you'll see it. `send` also checks the receipt on the
 
 EmpirioLabs publishes the latest results of its own checks of every Native Inference model at https://api.empiriolabs.ai/v1/verification (no API key needed), signed with the current receipt key. For each model: the result of its latest conclusive check against its fingerprint (`matches` or `does not match`, or `not checked` when there is none or a model checked daily has had none for 50 hours), the date of the check shown, whether every answer of that check was signed, and whether the model is checked daily or on request. Chat models are also checked at random times with questions that are not published. For the privacy test: the models it covers, whether it is running, how many of its test links have been recorded as opened, and whether that count is a minimum.
 
-`python check_receipt.py statement` fetches the results, checks the signature and says when they were issued; `--file statement.json` checks results you saved, and `--max-age 26` fails results issued more than 26 hours ago. The signature covers the statement without `signature`, written as JSON with sorted keys and no spaces, as for a receipt.
+`python check_receipt.py statement` fetches the results, checks the signature and says when they were issued; `--file statement.json` checks results you saved, and `--max-age 26` fails results that were not issued in the last 26 hours. The signature covers the statement without `signature`, written as JSON with sorted keys and no spaces, as for a receipt.
 
 ## What the checks cover
 
@@ -143,12 +180,14 @@ EmpirioLabs publishes the latest results of its own checks of every Native Infer
 - Every kind of answer that carries no receipt is listed on [the docs page](https://docs.empiriolabs.ai/verifiable-inference).
 - Text-to-video requests to `moss-video-and-audio` and `svi-2-0-pro` don't carry a receipt; send a starting image to get one. Streams from the Gemini endpoint `streamGenerateContent` don't either; use `generateContent` when you need one.
 - Fingerprints cover the models in the table above, at the settings each fingerprint was made with; `moss-video-and-audio` at 720p and `soulx-podcast` in dialect mode aren't covered yet. Every model check also checks the receipt on every answer.
-- A model check confirms the model at the time it runs. The questions are fixed and public. A receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
+- The daily check asks the chat and decision models and compares the weights of every model with a fingerprint. `check_model.py` checks any of those models.
+- A few repositories on Hugging Face ask for an account and the owner's terms before a download. `report` names them.
+- A model check speaks for the answers it got, and its questions are fixed and public. For every other request, the receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
 - The fingerprints of `glm-tts`, `minimax-music-3` and `soulx-podcast` were recorded from the models we serve, so their checks confirm that the model hasn't changed since.
 - A fingerprint confirms the model, not the numeric precision it runs at or where it runs.
 - A receipt shows what EmpirioLabs returned for a request. It doesn't encrypt anything, and it doesn't show whether an answer is correct.
-- A privacy test shows whether something in a request was used. It can't show that nothing was stored.
-- The signature on the public privacy test shows which code ran, when, and what it reported. The test account, the links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when it runs. Your own test relies on none of that.
+- A privacy test shows whether a link in a request was opened. It can't show that nothing was read or stored.
+- GitHub's signature on a daily result shows which code ran, when, and what it reported. The test account, the privacy test's links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when a run starts. A check with your own key and a test with your own link rely on none of that.
 - The signed results are EmpirioLabs' statement of its own checks. The model checks above let you confirm them yourself.
 
 ## Report a problem

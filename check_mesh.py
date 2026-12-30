@@ -433,7 +433,7 @@ def _send(method, path, key, body=None):
                                      headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
                                               "User-Agent": check_receipt.USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=600 if method == "POST" else 120) as response:
+        with check_receipt.response_to(request, 600 if method == "POST" else 120) as response:
             received = response.read()
             return response.status, json.loads(received), sent, received
     except urllib.error.HTTPError as error:

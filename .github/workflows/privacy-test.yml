@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read # today's runs of this workflow
+      id-token: write # the identity GitHub gives this run, which signs that it starts
+      attestations: write # keeps what was signed
     outputs:
       due: ${{ steps.today.outputs.due }}
     steps:
@@ -44,6 +46,16 @@ jobs:
           fi
           echo "Runs of today that passed: $done"
           if [ "$done" = 0 ]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
+      # Before anything is known of the result: Sigstore's public log keeps this
+      # signature, so a run that is stopped later still shows.
+      - name: Sign that the test starts
+        if: steps.today.outputs.due == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: privacy-test.txt
+          subject-digest: sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482
+          predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/start/v1
+          predicate: '{"run": ${{ github.run_number }}, "attempt": ${{ github.run_attempt }}}'
 
   # The only job that holds the secrets runs no action, only this repository's
   # own code.
@@ -107,8 +119,8 @@ jobs:
           printf %s "$RESULT" > result.json
           python3 privacy_test.py report result.json | tee report.txt
           { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - name: No opened test link was found
-        run: python3 privacy_test.py report result.json --require none-opened
+      - name: No newly opened test link was found
+        run: python3 privacy_test.py report result.json --require none-newly-opened
       - name: The record of opened links works
         if: ${{ !cancelled() }}
         run: python3 privacy_test.py report result.json --require record-works

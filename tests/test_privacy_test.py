@@ -2,15 +2,12 @@
 links. Run with: python -m unittest discover -s tests"""
 import base64
 import contextlib
-import datetime
 import hashlib
 import http.server
 import io
 import json
 import os
-import re
 import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -22,7 +19,9 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import check_receipt as rc  # noqa: E402
 import privacy_test as pt  # noqa: E402
+import signed_runs as sr  # noqa: E402
 from test_check_receipt import KEYS, receipt_for  # noqa: E402
+from test_signed_runs import saved, verified  # noqa: E402
 
 fingerprinted = pt.fingerprinted  # the cases below put a short list in its place
 
@@ -37,18 +36,8 @@ MODELS = [model("beta-chat"), model("alpha-decision", "decision", "POST /v1/deci
 COVERED = ["alpha-decision", "beta-chat", "gamma-chat"]
 
 
-def in_the_log(run, text=None):
-    """An entry of Sigstore's public log for a result that `run` signed. In a certificate, a byte that reads as the
-    digit 0 follows the run's page."""
-    page = ("https://run/%s" % run).encode()
-    der = b"0\x82https://run/0" + pt.RUN_FIELD + bytes([4, len(page) + 2, 12, len(page)]) + page + b"0\x16\x06"
-    pem = b"-----BEGIN CERTIFICATE-----\n%s-----END CERTIFICATE-----\n" % base64.encodebytes(der)
-    spec = {"payloadHash": {}, "signatures": [{"signature": "x", "verifier": base64.b64encode(text or pem).decode()}]}
-    return {"body": base64.b64encode(json.dumps({"kind": "dsse", "spec": spec}).encode()).decode(), "logIndex": 1}
-
-
 class Server(http.server.BaseHTTPRequestHandler):
-    """The API under /v1, Sigstore's public log under /log, the record of opened links everywhere else."""
+    """The API under /v1, the record of opened links everywhere else."""
 
     def log_message(self, *_):
         pass
@@ -78,15 +67,6 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         world = self.server.world
         sent = self.rfile.read(int(self.headers["Content-Length"]))
-        if self.path.startswith("/log/"):
-            asked = json.loads(sent)
-            if world.log_broken:
-                return self.answer(*world.log_broken)
-            if self.path == "/log/index/retrieve" and asked == {"hash": pt.SIGNED_FILE}:
-                return self.answer(200, json.dumps(list(world.log) * 2).encode())
-            if self.path == "/log/log/entries/retrieve" and 1 <= len(asked["entryUUIDs"]) <= 10:
-                return self.answer(200, json.dumps([{name: world.log[name]} for name in asked["entryUUIDs"]]).encode())
-            return self.answer(400, b"{}")
         name = json.loads(sent)["model"]
         world.clients.add(self.headers["User-Agent"])
         world.asked.append((self.path, name, sent, self.headers["Authorization"]))
@@ -111,7 +91,6 @@ class World:
     def __init__(self):
         self.asked, self.opened, self.answers, self.records, self.list_broken = [], [], {}, "/", None
         self.clients = set()
-        self.log, self.log_broken = {}, None
 
 
 class Case(unittest.TestCase):
@@ -122,16 +101,20 @@ class Case(unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
+        self.host = "127.0.0.1:%d" % self.server.server_address[1]
+        self.base, self.folder = "http://" + self.host, tempfile.mkdtemp()   # of the settings published so far
+        self.addCleanup(shutil.rmtree, self.folder, True)
         for patch in (mock.patch.object(rc, "API", self.base + "/v1"), mock.patch.object(pt.time, "sleep"),
-                      mock.patch.object(pt, "LOG", self.base + "/log"), mock.patch.object(pt, "RUNS", "https://run/"),
+                      mock.patch.object(sr, "_ask_log", lambda path, question: []),
                       mock.patch.object(rc, "load_keys", lambda source="pinned": KEYS),
-                      mock.patch.object(pt, "fingerprinted", lambda: ["beta-chat", "retired-chat"])):
+                      mock.patch.object(pt, "SETTINGS", self.folder),
+                      mock.patch.object(pt, "fingerprinted", lambda: {"beta-chat": "chat", "retired-chat": "chat"})):
             patch.start()
             self.addCleanup(patch.stop)
         self.settings = {
             "key": "ab" * 32, "since_run": 3, "minutes": 20, "letters": "abcdefghjkmnpqrstuvwxyz23456789", "length": 20,
-            "links": [self.base + "/files/{token}", self.base + "/d/{token}"], "opened": self.base + "/the-list?after=",
+            "hosts": [self.host], "links": ["http://{host1}/files/{token}", "http://{host1}/d/{token}"],
+            "opened": self.base + "/the-list?after=", "hosts_before": {},
             "skip": ["skipme"], "words": {"digit": "0123456789", "name": ["Ana", "Bo", "Cy", "Di"]},
             "requests": {
                 "chat": [{"messages": [{"role": "user", "content": "[[Hi|Hello]] {name1}, secret wording {digit}{digit} at {link}"}],
@@ -140,10 +123,23 @@ class Case(unittest.TestCase):
                 "decision": [{"state": "Secret wording: see {link}", "questions": {"urgent": {"type": "noul"}}}]}}
 
     def run_test(self, run=5, attempt=1):
-        return pt.run_test(self.settings, "f" * 64, run, attempt, "sk-secret", KEYS)
+        return pt.run_test(self.settings, run, attempt, "sk-secret", KEYS)
 
     def secrets(self):
-        return [self.base, "the-list", "ab" * 32, "ecret wording", "sk-secret"]
+        return [self.host, "the-list", "ab" * 32, "ecret wording", "sk-secret"]
+
+    def replace(self, last, publish=True, **changes):
+        """New settings in place of the old ones, which were used up to run `last`, as tools of EmpirioLabs do it."""
+        old, kept = self.settings, {"hosts": self.settings["hosts"], "last_record": len(self.world.opened)}
+        texts = json.loads(json.dumps(old["requests"]).replace("ecret wording", "ecret wording again"))
+        if publish:
+            with open(os.path.join(self.folder, "runs-%d-to-%d.json" % (old["since_run"], last)), "wb") as handle:
+                handle.write(pt.shown(old))
+        self.settings = dict(old, **dict({
+            "key": "cd" * 32, "letters": "ABCDEFGHJKMNPQRSTUVWXYZ23456789", "length": 24, "since_run": last + 1,
+            "links": ["http://{host1}/new/{token}"], "words": {"digit": "13579", "name": ["Eve", "Fay"]}, "requests": texts,
+            "hosts_before": dict(old["hosts_before"], **{str(old["since_run"]): kept})}, **changes))
+        return old
 
     def command(self, *args, **environment):
         out = io.StringIO()
@@ -171,21 +167,24 @@ class Run(Case):
             place = COVERED.index(name) + 1
             entry = result["requests"][place - 1]
             self.assertEqual(path, "/v1/decisions" if name == "alpha-decision" else "/v1/chat/completions")
-            self.assertEqual(entry, {"model": name, "answered": True, "receipt": "valid"})
+            self.assertEqual(entry, {"model": name, "kind": "decision" if name == "alpha-decision" else "chat",
+                                     "answered": True, "receipt": "valid"})
             link = pt.link_to(self.settings, 5, 1, place)
             self.assertIn(link, sent.decode())
             links.add(link)
             self.assertEqual(authorization, "Bearer sk-secret")
         self.assertEqual(len(links), 3)
         self.assertEqual((result["run"], result["attempt"], result["links_since_run"]), (5, 1, 3))
-        self.assertEqual((result["own_links_recorded"], result["links_opened"], result["opened"]), (True, 0, []))
+        self.assertEqual([result[name] for name in ("own_links_recorded", "links_opened", "opened", "opened_late")],
+                         [True, 0, [], 0])
         self.assertEqual(result["not_tested"], ["retired-chat", "skipme-chat"])  # the first is only in fingerprints/
 
     def test_a_run_opens_one_link_of_its_own_at_every_address(self):
         self.run_test()
         own = pt.own_links(self.settings, 5, 1)
         self.assertEqual(self.world.opened, list(own))
-        self.assertEqual([link.replace(token, "{token}") for token, link in own.items()], self.settings["links"])
+        self.assertEqual([link.replace(token, "{token}").replace(self.host, "{host1}") for token, link in own.items()],
+                         self.settings["links"])
         self.assertFalse(set(own) & set(pt.token(self.settings, 5, 1, place) for place in range(1, 61)))
 
     def test_requests_go_out_in_an_order_and_at_moments_nobody_can_tell(self):
@@ -234,13 +233,19 @@ class Run(Case):
                                                "skipme-chat: no request"])
         self.assertEqual(len(self.world.asked), 3)  # a refusal is final
 
-    def test_only_a_request_refused_for_the_moment_is_sent_again_and_only_once(self):
-        self.world.answers = {"alpha-decision": [503, "good"], "beta-chat": [429], "gamma-chat": ["drop", "good"]}
+    def test_only_a_request_that_was_answered_with_an_error_is_sent_again_and_only_once(self):
+        self.world.answers = {"alpha-decision": [503, "good"], "beta-chat": [502], "gamma-chat": ["drop", "good"]}
         result = self.run_test()
         asked = [name for _, name, _, _ in self.world.asked]
         self.assertEqual([asked.count(name) for name in COVERED], [2, 2, 1])
         self.assertEqual([(e["answered"], e.get("why")) for e in result["requests"]],
-                         [(True, None), (False, "HTTP 429"), (False, "no answer")])
+                         [(True, None), (False, "HTTP 502"), (False, "no answer")])
+
+    def test_a_request_over_the_rate_limit_waits_for_its_turn(self):
+        self.world.answers = {"alpha-decision": [429, 429, 429, "good"], "beta-chat": [429]}
+        result = self.run_test()
+        self.assertEqual([(e["answered"], e.get("why")) for e in result["requests"]],
+                         [(True, None), (False, "HTTP 429"), (True, None)])
 
     def refused(self, run=5, attempt=1, **changes):
         self.world.asked.clear()
@@ -256,7 +261,9 @@ class Run(Case):
         self.refused(run=2)  # before the first run whose links count
         links = self.settings["links"]
         for changes in ({"since_run": 0}, {"length": 15}, {"length": 65}, {"letters": "ab" * 20}, {"key": "ab"},
-                        {"links": []}, {"links": links + [self.base + "/same-every-day"]}):
+                        {"links": []}, {"links": links + ["http://{host1}/same-every-day"]},
+                        {"links": links + ["http://{host1}/{token}/{token}"]}, {"links": links + ["http://{host2}/{token}"]},
+                        {"hosts": []}, {"links": links + [self.base + "/{token}"]}):  # a host would be published
             self.refused(**changes)
 
     def test_nothing_is_sent_when_a_model_would_not_get_its_link_or_a_request_says_more_than_it_should(self):
@@ -297,7 +304,7 @@ class Requests(Case):
             with open(os.path.join(folder, "fingerprints", name + ".json"), "w", encoding="utf-8") as handle:
                 json.dump({"kind": kind, "model": name}, handle)
         with mock.patch.object(rc, "HERE", folder):
-            self.assertEqual(sorted(fingerprinted()), ["a-chat", "a-decision"])
+            self.assertEqual(fingerprinted(), {"a-chat": "chat", "a-decision": "decision"})
 
     def test_a_template_is_filled(self):
         words = {"name": ["Ana", "Bo", "Cy", "Di"], "digit": "0123456789"}
@@ -318,6 +325,161 @@ class Requests(Case):
         self.assertEqual([{s[n] for s in seen} for n in (1, 2, 3)], [{True, False}] * 3)
 
 
+class Settings(Case):
+    """What becomes of the settings when new ones replace them."""
+
+    def test_the_published_file_is_the_one_every_result_signed_and_gives_no_address_away(self):
+        result = self.run_test()
+        self.replace(5)
+        digest, settings, first, last = pt.published()[0]
+        self.assertEqual((digest, first, last), (result["settings_sha256"], 3, 5))
+        with open(os.path.join(self.folder, "runs-3-to-5.json"), encoding="utf-8") as handle:
+            said = handle.read()
+        for secret in (self.host, "the-list", "skipme", *pt.HIDDEN):
+            self.assertNotIn(secret, said.replace("hidden_sha256", ""))
+        self.assertEqual(set(settings), set(self.settings) - set(pt.HIDDEN) | {"hidden_sha256"})
+        for public in ("ab" * 32, "Secret wording: see {link}", "http://{host1}/files/{token}"):
+            self.assertIn(public, said)
+
+    def test_the_signed_name_of_the_settings_changes_with_anything_in_them(self):
+        names = {pt.settings_sha256(self.settings)}
+        for name, value in self.settings.items():
+            changed = {"hosts": ["x"], "hosts_before": {"1": ["y"]}}.get(name) or (
+                value + 1 if isinstance(value, int) else value + type(value)("x") if not isinstance(value, dict) else {})
+            names.add(pt.settings_sha256(dict(self.settings, **{name: changed})))
+        self.assertEqual(len(names), 1 + len(self.settings))
+        self.assertEqual({pt.settings_sha256(json.loads(json.dumps(self.settings)))}, {pt.settings_sha256(self.settings)})
+
+    def test_every_request_of_a_run_can_be_made_again_once_its_settings_are_published(self):
+        sent = {}
+        result = self.run_test()
+        for _, name, body, _ in self.world.asked:
+            sent[name] = json.loads(body.decode().replace(self.host, "{host1}"))
+        path = saved(result)
+        code, said = self.command("requests", path, "--run", "5")
+        self.assertEqual((code, said), (1, "The settings of run 5 are not published in %s/." % self.folder))
+        self.replace(5)
+        code, said = self.command("requests", path, "--run", "5")
+        head, *bodies = said.split("\nrequest ")
+        self.assertEqual((code, head), (0, "Run 5, attempt 1, of %s. Its links and texts are the ones the signed result "
+                                           "names.\n" % result["date"]))
+        self.assertEqual([body.split("\n", 1)[0] for body in bodies],
+                         ["1, POST /v1/decisions", "2, POST /v1/chat/completions", "3, POST /v1/chat/completions"])
+        self.assertEqual([json.loads(body.split("\n", 1)[1]) for body in bodies], [sent[name] for name in COVERED])
+        self.assertEqual(self.command("requests", path, "--run", "4"), (1, "There is no result of run 4 in %s.\n" % path))
+
+    def test_requests_are_never_made_from_a_file_that_is_not_the_one_that_was_signed(self):
+        result = self.run_test()
+        self.replace(5)
+        path = os.path.join(self.folder, "runs-3-to-5.json")
+        with open(path, encoding="utf-8") as handle:
+            said = handle.read()
+        for changed in (said.replace("Secret wording: see", "Ordinary wording: see"), said.replace("128", "129"), said + " "):
+            self.assertNotEqual(changed, said)
+            with open(path, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write(changed)
+            code, out = self.command("requests", saved(result), "--run", "5")
+            self.assertEqual((code, out), (1, "The settings of run 5 are not published in %s/." % self.folder))
+            self.assertEqual(self.reported(result, dict(result, run=6, settings_sha256="1" * 64))[0],
+                             "  its links and texts were replaced and are NOT in %s/" % self.folder)
+        # The runs before run 5 signed their links alone in a form that can be compared.
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(said)
+        for run, links, code in ((4, pt.links_sha256(json.loads(said)), 0), (4, "0" * 64, 1),
+                                 (5, pt.links_sha256(json.loads(said)), 1)):
+            early = dict(result, run=run, settings_sha256="0" * 64, links_sha256=links)
+            done = self.command("requests", saved(early), "--run", str(run))
+            self.assertEqual((done[0], "Its links are the ones" in done[1]), (code, not code))
+
+    def test_links_sent_with_earlier_settings_stay_looked_for_and_their_addresses_tested(self):
+        self.world.opened.append(pt.token(self.settings, 4, 1, 2))
+        first = self.replace(4)
+        self.world.opened += [pt.token(self.settings, 6, 2, 1), pt.token(first, 5, 1, 1), pt.token(self.settings, 7, 1, 1)]
+        second = self.replace(6, key="ef" * 32, links=["http://{host1}/newer/{token}"])   # the last two were never sent
+        self.world.opened.append(pt.token(self.settings, 7, 1, 3))
+        result = self.run_test(run=8)
+        self.assertEqual((result["links_since_run"], result["links_opened"], result["own_links_recorded"]), (3, 3, True))
+        self.assertEqual(result["opened"], [{"run": 4, "attempt": 1, "request": 2}, {"run": 6, "attempt": 2, "request": 1},
+                                            {"run": 7, "attempt": 1, "request": 3}])
+        own = [link for made in (self.settings, second, first) for link in pt.own_links(made, 8, 1).values()]
+        self.assertEqual(self.world.opened[5:], [link.rsplit("/", 1)[1] for link in own])
+        self.world.records = "/new"   # the first addresses no longer record
+        self.assertFalse(self.run_test(run=9)["own_links_recorded"])
+
+    def test_a_link_that_others_could_make_when_it_was_first_opened_is_only_counted(self):
+        sent = [pt.token(self.settings, 4, 1, place) for place in (1, 2, 3)]
+        self.world.opened.append(sent[0])
+        self.replace(4)
+        self.assertEqual(self.run_test(run=5)["opened_late"], 0)
+        self.world.opened += [sent[1], sent[0], sent[2], pt.token(self.settings, 5, 1, 1)]
+        result = self.run_test(run=6)
+        self.assertEqual((result["links_opened"], result["opened"], result["opened_late"]), (
+            2, [{"run": 4, "attempt": 1, "request": 1}, {"run": 5, "attempt": 1, "request": 1}], 2))
+        line = "  links first opened after their settings were replaced, when others could make them too: 2"
+        self.assertIn(line, pt.described(result))
+        self.assertEqual([one for one in pt.described(dict(result, opened_late=0)) if "others could" in one], [])
+
+    def test_a_run_says_only_what_it_looked_for(self):
+        self.world.opened.append(pt.token(self.settings, 4, 1, 2))
+        old = self.replace(4, publish=False)
+        self.assertEqual([self.run_test(run=6)[name] for name in ("links_since_run", "links_opened")], [5, 0])
+        with open(os.path.join(self.folder, "runs-3-to-3.json"), "wb") as handle:   # run 4 is missing
+            handle.write(pt.shown(old))
+        self.assertEqual(self.run_test(run=6)["links_since_run"], 5)
+        os.rename(os.path.join(self.folder, "runs-3-to-3.json"), os.path.join(self.folder, "runs-3-to-4.json"))
+        self.assertEqual([self.run_test(run=6)[name] for name in ("links_since_run", "links_opened")], [3, 1])
+        self.settings["hosts_before"] = {}   # nothing shows that the old addresses still record
+        self.assertEqual([self.run_test(run=6)[name] for name in ("links_since_run", "links_opened")], [5, 0])
+
+    def test_a_run_never_uses_settings_that_are_published(self):
+        old = self.replace(4)
+        self.assertEqual(self.run_test(run=5)["links_opened"], 0)
+        sent, new = (len(self.world.asked), len(self.world.opened)), self.settings
+        for self.settings in (dict(old, since_run=5), dict(old, since_run=5, words={}, hosts=["127.0.0.1:1"]),
+                              dict(new, key=old["key"]), dict(new, requests=old["requests"])):
+            with self.assertRaises(ValueError):
+                self.run_test(run=5)
+        self.assertEqual((len(self.world.asked), len(self.world.opened)), sent)
+
+    def reported(self, *results):
+        said = [verified(result, "2026-12-%dT12:00:00Z" % (20 + result["run"]), result["run"], "a") for result in results]
+        with mock.patch.object(pt.DAILY, "changed_since", lambda commit: []):
+            out = self.command("report", saved(said))[1].splitlines()
+        return [line for line in out if line.startswith(("  its ", "  CHANGED", "links and "))]
+
+    def test_the_report_follows_what_became_of_the_settings(self):
+        published = "  its links and texts are published: %s/runs-%s.json"
+        in_use = "links and texts still in use, published when new ones replace them: those since run %d"
+        three, four = self.run_test(run=3), self.run_test(run=4)
+        self.assertEqual(self.reported(three, four), [in_use % 3])
+        self.replace(4)
+        five = self.run_test(run=5)
+        self.assertEqual(self.reported(three, four, five), [published % (self.folder, "3-to-4")] * 2 + [in_use % 5])
+        first = dict(three, settings_sha256="0" * 64, links_sha256=pt.links_sha256(pt.published()[0][1]))
+        self.assertEqual(self.reported(first, five)[0], "  its links are published: %s/runs-3-to-4.json" % self.folder)
+        os.remove(os.path.join(self.folder, "runs-3-to-4.json"))
+        gone = "  its links and texts were replaced and are NOT in %s/" % self.folder
+        unpublished = "  CHANGED: the settings of the runs before this one were replaced and are not published"
+        lost = "  CHANGED: links that runs before this one sent are no longer looked for"
+        self.assertEqual(self.reported(three, four, five), [gone, gone, unpublished, in_use % 5])
+        self.replace(5, publish=False, key="ef" * 32)
+        six = self.run_test(run=6)
+        self.assertEqual(self.reported(five, six), [gone, unpublished, lost, in_use % 6])
+        self.assertEqual(self.reported(five, dict(six, settings_sha256=five["settings_sha256"])), [lost, in_use % 5])
+        self.assertEqual(self.reported(five, dict(five, run=6)), [in_use % 5])
+
+    def test_an_opened_link_that_a_later_result_leaves_out_is_named(self):
+        one, two = {"run": 3, "attempt": 1, "request": 2}, {"run": 4, "attempt": 2, "request": 1}
+        three = self.run_test(run=3)
+        results = [dict(three, run=run, opened=opened, links_opened=count) for run, opened, count in (
+            (3, [one], 1), (4, [one, two], 2), (5, [], None), (6, [two], 1), (7, [], 0), (8, [one, two], 2))]
+        said = "  CHANGED: an earlier result names request %d of run %d, attempt %d as opened, and this one does not"
+        first, second = said % (2, 3, 1), said % (1, 4, 2)
+        self.assertEqual(self.reported(*results)[:-1], [first, first, second])   # 5 could not read the record and says so
+        self.assertEqual([pt.left_out(result, results[:place]) for place, result in enumerate(results)],
+                         [[], [], [], [first], [first, second], []])
+
+
 class Command(Case):
     def run_to_file(self, **environment):
         path = os.path.join(tempfile.mkdtemp(), "result.json")
@@ -330,8 +492,7 @@ class Command(Case):
     def test_a_run_writes_a_result_that_holds_and_prints_nothing_secret(self):
         code, said, written = self.run_to_file()
         self.assertEqual(code, 0)
-        result = json.loads(written)
-        self.assertEqual(result["settings_sha256"], hashlib.sha256(json.dumps(self.settings).encode()).hexdigest())
+        self.assertEqual(json.loads(written)["settings_sha256"], hashlib.sha256(pt.shown(self.settings)).hexdigest())
         self.assertEqual(written.count("\n"), 0)  # one line, as the workflow hands it on
         tokens = [pt.token(self.settings, 5, 1, place) for place in range(-1, 4)]
         for secret in self.secrets() + tokens:
@@ -339,7 +500,8 @@ class Command(Case):
 
     def test_a_run_that_breaks_prints_nothing_secret(self):
         said = ""
-        for broken in ({"links": ["not a link {token}"]}, {"links": []}, {"requests": {}}, {"letters": ""}, {"key": None}):
+        for broken in ({"links": ["not a link {token}"]}, {"links": []}, {"requests": {}}, {"letters": ""}, {"key": None},
+                       {"hosts": []}):
             with mock.patch.dict(self.settings, broken):  # urllib names the whole link in its error
                 code, more, written = self.run_to_file()
             self.assertEqual((code, written), (1, None))
@@ -348,7 +510,7 @@ class Command(Case):
             code, more, written = self.run_to_file(PRIVACY_TEST_SETTINGS=text)
             self.assertEqual((code, written), (1, None))
             said += more
-        with mock.patch.object(pt, "run_test", side_effect=ValueError("unknown url type: %s" % self.base)):
+        with mock.patch.object(pt, "run_test", side_effect=ValueError("unknown url type: %s" % self.host)):
             code, more, written = self.run_to_file()
         self.assertEqual((code, more, written), (1, "The test could not run: ValueError", None))
         said += more
@@ -361,11 +523,8 @@ class Command(Case):
         self.assertEqual((code, said), (0, "The test ran.\n"))
         self.assertEqual({authorization for _, _, _, authorization in self.world.asked}, {"Bearer sk-secret"})
 
-    def report(self, said, *requirement, encoding="utf-8"):
-        path = os.path.join(tempfile.mkdtemp(), "r.json")
-        with open(path, "w", encoding=encoding) as handle:
-            json.dump(said, handle)
-        return self.command("report", path, *requirement)
+    def report(self, said, *requirement):
+        return self.command("report", saved(said), *requirement)
 
     def test_the_report_and_what_it_requires(self):
         good = dict(self.run_test(), not_tested=[])
@@ -378,124 +537,49 @@ class Command(Case):
         self.assertEqual(code, 0)
         self.assertIn("test links opened since run 3: 0", said)
         self.assertIn("alpha-decision, beta-chat, gamma-chat", said)
-        self.assertEqual(met(), ["all-tested", "none-opened", "record-works"])
+        self.assertEqual(met(), ["all-tested", "none-newly-opened", "record-works"])
         opened = {"links_opened": 1, "opened": [{"run": 4, "attempt": 1, "request": 2}]}
-        self.assertIn("opened: request 2 of run 4", self.report(dict(good, **opened))[1])
         self.assertEqual(met(**opened), ["all-tested", "record-works"])
-        self.assertEqual(met(links_opened=None), ["all-tested", "none-opened"])
-        self.assertEqual(met(own_links_recorded=False), ["all-tested", "none-opened"])
-        self.assertEqual(met(not_tested=["a-chat"]), ["none-opened", "record-works"])
-        self.assertEqual(met(requests=[]), ["none-opened", "record-works"])
+        self.assertEqual(met(links_opened=None), ["all-tested", "none-newly-opened"])
+        self.assertEqual(met(own_links_recorded=False), ["all-tested", "none-newly-opened"])
+        self.assertEqual(met(not_tested=["a-chat"]), ["none-newly-opened", "record-works"])
+        self.assertEqual(met(requests=[]), ["none-newly-opened", "record-works"])
         self.assertEqual(met(requests=good["requests"][1:] + [dict(good["requests"][0], receipt="not valid")]),
-                         ["none-opened", "record-works"])
+                         ["none-newly-opened", "record-works"])
 
-    def verified(self, logged, run, commit, signer=None, **changes):
-        """One of the entries `gh attestation verify --format json` prints."""
-        result = dict(self.result, run=run, date="2020-01-01", **changes)  # the day is taken from the signature
-        return {"attestation": {}, "verificationResult": {
-            "signature": {"certificate": {"sourceRepositoryDigest": commit, "buildSignerDigest": signer or commit,
-                                          "runInvocationURI": "https://run/%d" % run}},
-            "verifiedTimestamps": [{"type": "Tlog", "timestamp": logged}], "statement": {"predicate": result}}}
+    def test_an_opened_link_stays_in_the_report_and_counts_as_new_until_it_is_explained(self):
+        path, link = os.path.join(self.folder, "opened.json"), {"run": 4, "attempt": 1, "request": 2}
+        result = dict(self.run_test(), links_opened=2, opened=[link, dict(link, run=5)])
+        for known in ([], [dict(link, known="Opened by a tester.")], [dict(link, known="Opened by a tester."),
+                                                                      dict(link, run=5, known="Not known who.")]):
+            with open(path, "w", encoding="utf-8") as handle:
+                json.dump(known, handle)
+            with mock.patch.object(pt, "EXPLAINED", path):
+                said = self.report(result)[1].splitlines()
+                self.assertEqual(self.report(result, "--require", "none-newly-opened")[0], 0 if len(known) == 2 else 1)
+            self.assertEqual([said[0].split(": ")[-1], *said[1:3]], [
+                "2", "  opened: request 2 of run 4, attempt 1: " + (known[0]["known"] if known else "NEW, not explained yet"),
+                "  opened: request 2 of run 5, attempt 1: " + ("Not known who." if len(known) == 2
+                                                               else "NEW, not explained yet")])
 
-    def test_the_report_reads_what_github_prints_and_names_the_days_without_a_result(self):
-        self.result = self.run_test()
-        said = [self.verified("2027-01-02T09:00:00Z", 7, "c"), self.verified("2026-12-30T23:30:00-07:00", 3, "b"),
-                self.verified("2026-12-30T12:00:00Z", 1, "a"), self.verified("2027-01-03T01:00:00+02:00", 8, "a", "d")]
-        for encoding in ("utf-8", "utf-16"):  # what a shell's > may write
-            with mock.patch.object(pt, "changed_since", {"a": [], "b": ["check_receipt.py", "x.py"], "c": None}.get), \
-                    mock.patch.object(pt, "utc_today", lambda: datetime.date(2027, 1, 5)):
-                code, out = self.report(said, encoding=encoding)
-            self.assertEqual(code, 0)
-            self.assertEqual([line for line in out.splitlines() if "tested" not in line], [
-                "2026-12-30, run 1: test links opened since run 3: 0", "  commit a, the same code as here", "  https://run/1",
-                "2026-12-31, run 3: test links opened since run 3: 0",
-                "  commit b, NOT the same code as here: check_receipt.py, x.py", "  https://run/3",
-                "2027-01-02, run 7: test links opened since run 3: 0",
-                "  commit c, to compare its code with this code, run `report` in a git clone that holds it", "  https://run/7",
-                "2027-01-02, run 8: test links opened since run 3: 0",
-                "  commit a, NOT the same code as here: its workflow is from commit d", "  https://run/8",
-                "days without a result: 2027-01-01, 2027-01-03, 2027-01-04",
-                "results missing here: none (Sigstore's public log has 0)"])
-
-    def test_the_report_names_a_signed_result_that_github_did_not_give(self):
-        self.result = self.run_test()
-        said = [self.verified("2026-12-30T12:00:00Z", run, "a") for run in range(1, 13)]
-        self.world.log = dict(("entry-%d" % run, in_the_log(run)) for run in range(1, 13))
-        self.world.log["no certificate"] = in_the_log(1, b"-----BEGIN PUBLIC KEY-----")
-        self.world.log["another kind"] = {"body": base64.b64encode(b'{"kind": "hashedrekord", "spec": {"signature": {}}}').decode()}
-        last = "results missing here: %s (Sigstore's public log has %d)"
-        self.assertEqual(self.report(said)[1].splitlines()[-1], last % ("none", 12))
-        self.assertEqual(self.report(said[:2] + said[3:11])[1].splitlines()[-1], last % ("https://run/12, https://run/3", 12))
-        with mock.patch.object(pt, "RUNS", "https://ours/"):
-            self.assertEqual(self.report(said)[1].splitlines()[-1], last % ("none", 0))
-        for self.world.log_broken in ((500, b"{}"), (200, b"no JSON"), (200, b'["x"]'), (200, b"[[]]"), (200, b"{}{}")):
+    def test_the_report_reads_what_github_prints(self):
+        result = self.run_test()
+        said = [verified(result, "2027-01-02T09:00:00Z", 7, "b"), verified(result, "2026-12-30T12:00:00Z", 5, "a")]
+        with mock.patch.object(pt.DAILY, "changed_since", {"a": [], "b": ["check_receipt.py"]}.get), \
+                mock.patch.object(pt.DAILY, "days_without", lambda results: ["2026-12-31"]):
             code, out = self.report(said)
-            self.assertEqual((code, out.splitlines()[-1]), (
-                0, "results missing here: not known, Sigstore's public log could not be read"))
-
-    def test_the_report_says_when_earlier_links_are_no_longer_looked_for(self):
-        self.result = self.run_test()
-        other = pt.links_sha256(dict(self.settings, key="cd" * 32))
-        self.assertNotEqual(other, self.result["links_sha256"])
-        said = [self.verified("2026-12-30T12:00:00Z", 1, "a"), self.verified("2026-12-31T12:00:00Z", 2, "a"),
-                self.verified("2027-01-01T12:00:00Z", 3, "a", links_sha256=other),
-                self.verified("2027-01-02T12:00:00Z", 4, "a", links_sha256=other),
-                self.verified("2027-01-03T12:00:00Z", 5, "a", links_sha256=other, links_since_run=4)]
-        out = self.report(said)[1].splitlines()
-        changed = [n for n, line in enumerate(out) if line.startswith("  CHANGED")]
-        self.assertEqual([out[n - 1] for n in changed], ["  https://run/3", "  https://run/5"])
+        self.assertEqual((code, [line for line in out.splitlines() if "tested" not in line]), (0, [
+            "2026-12-30, run 5: test links opened since run 3: 0", "  commit a, the same code as here", "  https://run/5",
+            "2027-01-02, run 7: test links opened since run 3: 0", "  commit b, NOT the same code as here: check_receipt.py",
+            "  https://run/7", "days without a result: 2026-12-31",
+            "runs without a result here: none (Sigstore's public log has 0 of the 2 above)",
+            "links and texts still in use, published when new ones replace them: those since run 5"]))
+        self.assertEqual([self.report(said, "--require", name)[0] for name in ("none-newly-opened", "all-tested")], [0, 1])
 
     def test_no_result_is_no_good_result(self):
-        with mock.patch.object(pt, "utc_today", lambda: datetime.date(2027, 1, 1)):
-            for requirement in ((), ("--require", "none-opened")):
-                code, out = self.report([], *requirement)
-                self.assertEqual((code, out.splitlines()[0]), (1, "days without a result: 2026-12-30, 2026-12-31"))
-        with mock.patch.object(pt, "utc_today", lambda: pt.FIRST_DAY):
-            code, out = self.report([])
-            self.assertEqual((code, out.splitlines()[0]), (1, "days without a result: none"))
-
-    def test_only_code_a_run_uses_counts_as_changed(self):
-        clone = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, clone, True)
-        # In a git hook these variables name the repository the hook runs for, and git would work on that one.
-        outside = dict((name, value) for name, value in os.environ.items() if not name.startswith("GIT_"))
-        environment = mock.patch.dict(os.environ, outside, clear=True)
-        environment.start()
-        self.addCleanup(environment.stop)
-
-        def git(*args):
-            return subprocess.run(["git", "-C", clone, "-c", "user.name=x", "-c", "user.email=x@example.com", *args],
-                                  check=True, capture_output=True, text=True).stdout.strip()
-
-        def write(name, text):
-            path = os.path.join(clone, *name.split("/"))
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(text)
-
-        git("init", "-q")
-        no_part = ["README.md", "LICENSE", "fingerprints/a.json", "tests/t.py", "scripts/s.py", ".github/workflows/test.yml"]
-        part = [pt.WORKFLOW, "check_receipt.py", "keys/receipt-keys.json", "privacy_test.py"]
-        for name in no_part + part:
-            write(name, "1\n")
-        git("add", "-A")
-        git("commit", "-q", "-m", "one")
-        ran = git("rev-parse", "HEAD")
-        with mock.patch.object(rc, "HERE", clone):
-            for name in no_part:
-                write(name, "2\n")
-            git("commit", "-q", "-a", "-m", "two")
-            self.assertEqual(pt.changed_since(ran), [])
-            for name in part:
-                write(name, "2\n")
-            write("random.py", "a file that would run in place of Python's own\n")
-            git("add", "-A")
-            self.assertEqual(sorted(pt.changed_since(ran)), sorted(part + ["random.py"]))
-            self.assertIsNone(pt.changed_since("0" * 40))
-        with mock.patch.object(rc, "HERE", tempfile.mkdtemp()):
-            self.assertIsNone(pt.changed_since(ran))
-        with mock.patch.object(pt.subprocess, "run", side_effect=FileNotFoundError):
-            self.assertIsNone(pt.changed_since(ran))
+        for requirement in ((), ("--require", "none-newly-opened")):
+            code, out = self.report([], *requirement)
+            self.assertEqual((code, out.split(":")[0]), (1, "days without a result"))
 
     def send(self, body, encoding="utf-8"):
         path = os.path.join(tempfile.mkdtemp(), "request.json")
@@ -522,45 +606,6 @@ class Command(Case):
         for name, text in (("beta-chat", "My note."), ("third-party-chat", "{link}"), ("a-picture", "{link}"), ("x", "{link}")):
             self.assertEqual(self.send({"model": name, "messages": [{"role": "user", "content": text}]})[0], 1)
         self.assertEqual(self.world.asked, [])
-
-
-@unittest.skipUnless(os.path.exists(os.path.join(rc.HERE, *pt.WORKFLOW.split("/"))), "a copy without the workflow")
-class Published(unittest.TestCase):
-    """What the workflow signs is what the README checks."""
-
-    def setUp(self):
-        with open(os.path.join(rc.HERE, *pt.WORKFLOW.split("/")), encoding="utf-8") as handle:
-            self.workflow = handle.read()
-        with open(os.path.join(rc.HERE, "README.md"), encoding="utf-8") as handle:
-            self.readme = handle.read()
-        names = re.split(r"(?m)^  (\w+):\n", self.workflow[self.workflow.index("\njobs:\n"):])
-        self.jobs = dict(zip(names[1::2], names[2::2]))
-
-    def test_every_result_is_signed_for_the_one_file_that_never_changes(self):
-        with open(os.path.join(rc.HERE, "privacy-test.txt"), "rb") as handle:
-            digest = hashlib.sha256(handle.read().replace(b"\r\n", b"\n")).hexdigest()
-        self.assertEqual("sha256:" + digest, pt.SIGNED_FILE)
-        self.assertIn("subject-digest: sha256:%s\n" % digest, self.jobs["sign"])
-        self.assertIn("gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference ", self.readme)
-        self.assertIn('--cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/%s@refs/heads/main"' % pt.WORKFLOW,
-                      self.readme)
-        predicate_type = re.search(r"predicate-type: (\S+)", self.jobs["sign"]).group(1)
-        self.assertIn('--predicate-type "%s"' % predicate_type, self.readme)
-        self.assertRegex(predicate_type, r"^https://[A-Za-z0-9./-]+$")   # GitHub gives no result of a type with # or _
-
-    def test_the_job_that_holds_the_secrets_runs_no_action_and_no_other_job_holds_them(self):
-        self.assertEqual(list(self.jobs), ["due", "test", "sign", "result"])
-        self.assertEqual([name for name, job in self.jobs.items() if "secrets." in job], ["test"])
-        self.assertEqual([name for name, job in self.jobs.items() if "uses:" in job], ["sign"])
-        self.assertEqual([name for name, job in self.jobs.items() if "id-token:" in job], ["sign"])
-        self.assertNotIn("run:", self.jobs["sign"])
-
-    def test_each_thing_a_result_must_say_has_a_step_of_its_own(self):
-        steps = re.findall(r"- name: (.+)\n(?: {8}if: .+\n)? {8}run: python3 privacy_test.py report result.json --require (\S+)\n",
-                           self.jobs["result"] + "\n")
-        self.assertEqual(steps, [("No opened test link was found", "none-opened"),
-                                 ("The record of opened links works", "record-works"),
-                                 ("Every model was tested", "all-tested")])
 
 
 if __name__ == "__main__":
