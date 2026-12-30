@@ -16,7 +16,7 @@ Your own test
     nothing in what is sent says that it is a test.
 
 The daily test
-    .github/workflows/privacy-test.yml runs `run` once a day on a machine of GitHub's. It sends one request to every
+    .github/workflows/privacy-test.yml runs `run` once a day on GitHub's servers. It sends one request to every
     Native Inference chat and decision model at random moments, each with a link of its own in the text the model gets,
     and checks the receipt on every answer. It also opens a link of its own at every address it uses, and each must be
     recorded like any other. Then it reads which links were opened, of this run and of every run before it.
@@ -26,7 +26,9 @@ The daily test
 
     The result is signed as a GitHub artifact attestation, which names the commit that ran. `gh attestation verify`
     checks the signatures (README.md, "Prompt privacy", has the command), and `report` reads what it printed: what each
-    day found, whether the commit that ran holds the same code as your clone, and which days have no result.
+    day found, whether the commit that ran holds the same code as your clone, and which days have no result. Every
+    signature is also in Sigstore's public log, where nobody can delete it, so `report` asks the log for all of them and
+    names every result that is missing from what GitHub gave you.
 
 The result
     {"version": 1, "date": ..., "run": <GitHub's number of the run>, "attempt": 1,
@@ -69,6 +71,10 @@ BROWSER = {"User-Agent": "Mozilla/5.0"}
 CHOICE = re.compile(r"\[\[([^\[\]]*)\]\]")
 WORD = re.compile(r"\{([a-z]+)(\d?)\}")
 WORKFLOW = ".github/workflows/privacy-test.yml"
+SIGNED_FILE = "sha256:2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482"   # privacy-test.txt
+RUNS = "https://github.com/EmpirioLabs-AI/verifiable-inference/actions/runs/"
+LOG = "https://rekor.sigstore.dev/api/v1"
+RUN_FIELD = bytes.fromhex("060a2b0601040183bf300115")   # OID 1.3.6.1.4.1.57264.1.21, the run a certificate was made for
 NOT_CODE = (".git", "LICENSE", "README.md", "fingerprints/", "scripts/", "tests/")   # a run executes nothing in these
 
 
@@ -389,6 +395,31 @@ def days_without(results, today):
     return [day for day in every if day not in days]
 
 
+def ask_log(path, question):
+    request = urllib.request.Request(LOG + path, data=json.dumps(question).encode("ascii"), method="POST",
+                                     headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=60) as response:
+        return json.loads(response.read())
+
+
+def run_of(verifier):
+    """The page of the GitHub run that signed, from the certificate a log entry holds."""
+    pem = re.search(b"-----BEGIN CERTIFICATE-----(.+?)-----END", base64.b64decode(verifier), re.S)
+    field = base64.b64decode(pem.group(1)).partition(RUN_FIELD)[2] if pem else b""
+    return field[4:4 + field[3]].decode("ascii", "replace") if len(field) > 4 else ""   # 04, length, 0c, length, text
+
+
+def logged_runs():
+    """The page of every run of this repository that ever signed a result, from Sigstore's public log."""
+    names, runs = sorted(set(ask_log("/index/retrieve", {"hash": SIGNED_FILE}))), set()
+    for start in range(0, len(names), 10):   # the log gives ten at a time
+        for entries in ask_log("/log/entries/retrieve", {"entryUUIDs": names[start:start + 10]}):
+            for entry in entries.values():
+                spec = json.loads(base64.b64decode(entry["body"]))["spec"]
+                runs.update(run_of(one["verifier"]) for one in spec.get("signatures") or [])
+    return set(run for run in runs if run.startswith(RUNS))   # anyone can sign the same file and be in the log
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Command line
 # ---------------------------------------------------------------------------------------------------------------
@@ -425,6 +456,14 @@ def _report(args):
             if before not in (None, looked_for):
                 print("  CHANGED: links that runs before this one sent are no longer looked for")
         print("days without a result: %s" % (", ".join(days_without(results, utc_today())) or "none"))
+        try:
+            logged = logged_runs()
+        except (OSError, http.client.HTTPException, ValueError, KeyError, TypeError, AttributeError):
+            print("results missing here: not known, Sigstore's public log could not be read")
+        else:
+            gone = sorted(logged - set(certificate["runInvocationURI"] for _, certificate in signed))
+            print("results missing here: %s (Sigstore's public log has %d)" % (
+                ", ".join(gone) or "none", len(logged)))
     return 0 if results and (not args.require or all(map(REQUIREMENTS[args.require], results))) else 1
 
 

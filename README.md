@@ -109,7 +109,7 @@ To check a receipt you need the request body exactly as you sent it and the resp
 
 Every day, EmpirioLabs sends test requests to its Native Inference chat and decision models. Each one carries links only we know, so if anyone who handles a request opens one, we'd see it. The result is in the signed results below.
 
-**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. Once a day it runs on a machine of GitHub's, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com):
+**The public test.** [`privacy_test.py`](privacy_test.py) is a second test whose code is public. It runs once a day on GitHub's servers, sends each of those models a request with a link used nowhere else, checks the receipt on every answer and reads which of its links were ever opened. Each result is signed as a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations), which names the exact commit that ran. Check every result with the [GitHub CLI](https://cli.github.com):
 
 ```bash
 gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference \
@@ -119,7 +119,9 @@ gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inferenc
 python privacy_test.py report results.json
 ```
 
-`report` says what each day found, whether the code that ran is the code in your clone, and which days have no result. The links, the texts and the record of opened links belong to EmpirioLabs and are not published.
+`report` says what each day found, whether the code that ran is the code in your clone, and which days have no result. Every signature is also kept in [Sigstore's public log](https://docs.sigstore.dev/logging/overview/), where nobody can delete it, so `report` names any result that's missing from GitHub.
+
+The links, the texts and the record of opened links belong to EmpirioLabs and are not published.
 
 **Your own test.** This one needs no trust in ours. Take a canary token, a link that alerts only you when it's opened. Save a request of your own to a Native Inference chat or decision model as JSON, with `{link}` where the link belongs, and send it with web search off:
 

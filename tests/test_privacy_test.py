@@ -37,8 +37,18 @@ MODELS = [model("beta-chat"), model("alpha-decision", "decision", "POST /v1/deci
 COVERED = ["alpha-decision", "beta-chat", "gamma-chat"]
 
 
+def in_the_log(run, text=None):
+    """An entry of Sigstore's public log for a result that `run` signed. In a certificate, a byte that reads as the
+    digit 0 follows the run's page."""
+    page = ("https://run/%s" % run).encode()
+    der = b"0\x82https://run/0" + pt.RUN_FIELD + bytes([4, len(page) + 2, 12, len(page)]) + page + b"0\x16\x06"
+    pem = b"-----BEGIN CERTIFICATE-----\n%s-----END CERTIFICATE-----\n" % base64.encodebytes(der)
+    spec = {"payloadHash": {}, "signatures": [{"signature": "x", "verifier": base64.b64encode(text or pem).decode()}]}
+    return {"body": base64.b64encode(json.dumps({"kind": "dsse", "spec": spec}).encode()).decode(), "logIndex": 1}
+
+
 class Server(http.server.BaseHTTPRequestHandler):
-    """The API under /v1, the record of opened links everywhere else."""
+    """The API under /v1, Sigstore's public log under /log, the record of opened links everywhere else."""
 
     def log_message(self, *_):
         pass
@@ -68,6 +78,15 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         world = self.server.world
         sent = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.startswith("/log/"):
+            asked = json.loads(sent)
+            if world.log_broken:
+                return self.answer(*world.log_broken)
+            if self.path == "/log/index/retrieve" and asked == {"hash": pt.SIGNED_FILE}:
+                return self.answer(200, json.dumps(list(world.log) * 2).encode())
+            if self.path == "/log/log/entries/retrieve" and 1 <= len(asked["entryUUIDs"]) <= 10:
+                return self.answer(200, json.dumps([{name: world.log[name]} for name in asked["entryUUIDs"]]).encode())
+            return self.answer(400, b"{}")
         name = json.loads(sent)["model"]
         world.clients.add(self.headers["User-Agent"])
         world.asked.append((self.path, name, sent, self.headers["Authorization"]))
@@ -92,6 +111,7 @@ class World:
     def __init__(self):
         self.asked, self.opened, self.answers, self.records, self.list_broken = [], [], {}, "/", None
         self.clients = set()
+        self.log, self.log_broken = {}, None
 
 
 class Case(unittest.TestCase):
@@ -104,6 +124,7 @@ class Case(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.base = "http://127.0.0.1:%d" % self.server.server_address[1]
         for patch in (mock.patch.object(rc, "API", self.base + "/v1"), mock.patch.object(pt.time, "sleep"),
+                      mock.patch.object(pt, "LOG", self.base + "/log"), mock.patch.object(pt, "RUNS", "https://run/"),
                       mock.patch.object(rc, "load_keys", lambda source="pinned": KEYS),
                       mock.patch.object(pt, "fingerprinted", lambda: ["beta-chat", "retired-chat"])):
             patch.start()
@@ -393,7 +414,24 @@ class Command(Case):
                 "  commit c, to compare its code with this code, run `report` in a git clone that holds it", "  https://run/7",
                 "2027-01-02, run 8: test links opened since run 3: 0",
                 "  commit a, NOT the same code as here: its workflow is from commit d", "  https://run/8",
-                "days without a result: 2027-01-01, 2027-01-03, 2027-01-04"])
+                "days without a result: 2027-01-01, 2027-01-03, 2027-01-04",
+                "results missing here: none (Sigstore's public log has 0)"])
+
+    def test_the_report_names_a_signed_result_that_github_did_not_give(self):
+        self.result = self.run_test()
+        said = [self.verified("2026-12-30T12:00:00Z", run, "a") for run in range(1, 13)]
+        self.world.log = dict(("entry-%d" % run, in_the_log(run)) for run in range(1, 13))
+        self.world.log["no certificate"] = in_the_log(1, b"-----BEGIN PUBLIC KEY-----")
+        self.world.log["another kind"] = {"body": base64.b64encode(b'{"kind": "hashedrekord", "spec": {"signature": {}}}').decode()}
+        last = "results missing here: %s (Sigstore's public log has %d)"
+        self.assertEqual(self.report(said)[1].splitlines()[-1], last % ("none", 12))
+        self.assertEqual(self.report(said[:2] + said[3:11])[1].splitlines()[-1], last % ("https://run/12, https://run/3", 12))
+        with mock.patch.object(pt, "RUNS", "https://ours/"):
+            self.assertEqual(self.report(said)[1].splitlines()[-1], last % ("none", 0))
+        for self.world.log_broken in ((500, b"{}"), (200, b"no JSON"), (200, b'["x"]'), (200, b"[[]]"), (200, b"{}{}")):
+            code, out = self.report(said)
+            self.assertEqual((code, out.splitlines()[-1]), (
+                0, "results missing here: not known, Sigstore's public log could not be read"))
 
     def test_the_report_says_when_earlier_links_are_no_longer_looked_for(self):
         self.result = self.run_test()
@@ -410,10 +448,11 @@ class Command(Case):
     def test_no_result_is_no_good_result(self):
         with mock.patch.object(pt, "utc_today", lambda: datetime.date(2027, 1, 1)):
             for requirement in ((), ("--require", "none-opened")):
-                self.assertEqual(self.report([], *requirement),
-                                 (1, "days without a result: 2026-12-30, 2026-12-31\n"))
+                code, out = self.report([], *requirement)
+                self.assertEqual((code, out.splitlines()[0]), (1, "days without a result: 2026-12-30, 2026-12-31"))
         with mock.patch.object(pt, "utc_today", lambda: pt.FIRST_DAY):
-            self.assertEqual(self.report([]), (1, "days without a result: none\n"))
+            code, out = self.report([])
+            self.assertEqual((code, out.splitlines()[0]), (1, "days without a result: none"))
 
     def test_only_code_a_run_uses_counts_as_changed(self):
         clone = tempfile.mkdtemp()
@@ -500,7 +539,7 @@ class Published(unittest.TestCase):
     def test_every_result_is_signed_for_the_one_file_that_never_changes(self):
         with open(os.path.join(rc.HERE, "privacy-test.txt"), "rb") as handle:
             digest = hashlib.sha256(handle.read().replace(b"\r\n", b"\n")).hexdigest()
-        self.assertEqual(digest, "2d7b422cf10500387ef8757fb09b64a0bb097952230a987ea18fc04f971bb482")
+        self.assertEqual("sha256:" + digest, pt.SIGNED_FILE)
         self.assertIn("subject-digest: sha256:%s\n" % digest, self.jobs["sign"])
         self.assertIn("gh attestation verify privacy-test.txt --repo EmpirioLabs-AI/verifiable-inference ", self.readme)
         self.assertIn('--cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/%s@refs/heads/main"' % pt.WORKFLOW,

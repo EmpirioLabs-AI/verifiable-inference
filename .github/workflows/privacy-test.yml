@@ -1,7 +1,7 @@
 name: Privacy test
-# Runs privacy_test.py once a day on a machine of GitHub's and signs the result
-# as a GitHub artifact attestation: it names this workflow and the commit that
-# ran, and holds the result itself. README.md, "Prompt privacy", has the
+# Runs privacy_test.py once a day on GitHub's servers and signs the result as a
+# GitHub artifact attestation: it names this workflow and the commit that ran,
+# and holds the result itself. README.md, "Prompt privacy", has the
 # command that checks it.
 #
 # GitHub starts scheduled runs late, often by hours. The second time of day runs
