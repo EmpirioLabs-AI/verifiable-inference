@@ -456,8 +456,8 @@ def described(result):
                 "    " + line for line in tries[-2]]
     lines += on_the_new(result)
     again = result.get("made_again", {})
-    lines += ["  fingerprints: GitHub made %s again from the public weights, and signed that they match" % (
-        "all %d chat and transcription ones" % len(again))] if again and all(again.values()) else [
+    lines += ["  fingerprints: GitHub made all %d that it can make again from the public weights, and signed that they match" % (
+        len(again))] if again and all(again.values()) else [
         "  fingerprints: GITHUB HAS NOT SIGNED that it made the one of %s again" % model for model in again if not again[model]]
     lines += ["  weights NOT SHOWN TO BE PUBLIC: " + problem for problem in weights_problems(result)] or [
         "  weights: the API names those of all %d fingerprints, and Hugging Face holds the same files" % len(

@@ -137,7 +137,7 @@ jobs:
       matrix:
         model: ${{ fromJSON(needs.parts.outputs.parts).models }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 180
+    timeout-minutes: 340
     outputs: # one for each server
       new0: ${{ steps.make.outputs.new0 }}
       new1: ${{ steps.make.outputs.new1 }}

@@ -611,7 +611,7 @@ class Weights(Case):
     def test_every_fingerprint_must_carry_githubs_signature_that_it_was_made_again(self):
         result = self.run_check()
         self.assertEqual((result["made_again"], self.met(result)), ({"a-chat": True}, EVERY))
-        self.assertIn("  fingerprints: GitHub made all 1 chat and transcription ones again from the public weights, and signed that they match",
+        self.assertIn("  fingerprints: GitHub made all 1 that it can make again from the public weights, and signed that they match",
                       self.command("report", saved(result))[1].splitlines())
         self.not_again = {"a-chat"}
         result = self.run_check()
