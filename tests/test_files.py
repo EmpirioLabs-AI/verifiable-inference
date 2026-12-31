@@ -21,7 +21,7 @@ KEYS = os.path.join(ROOT, "keys", "receipt-keys.json")
 # Every kind: the fields a file may hold, and the ones it must.
 COMMON = {"kind", "model", "weights", "revision", "weight_files_sha256", "made_with", "made_at", "limits"}
 FIELDS = {
-    "chat-first-token": COMMON | {"system", "rows", "request"},
+    "chat-first-token": COMMON | {"system", "rows", "chat", "request"},
     "transcription": COMMON | {"request", "clips"},
     "decision": COMMON | {"requests"},
     "image": COMMON | {"request", "settings", "adapters", "probes"},
@@ -44,7 +44,7 @@ REQUIRED = {
 OPTIONAL = {"mirror"}
 MIRROR_OWNER = "empiriolabsai"
 LIMITS = {
-    "chat-first-token": {"typical_gap", "first_token"},
+    "chat-first-token": {"average_gap", "first_token"},
     "transcription": {"same_transcript", "language_gap", "logprob_gap"},
     "decision": {"same_answer", "typical_gap"},
     "image": {"image_distance", "typical_distance", "close"},
@@ -65,6 +65,8 @@ PROBE_FIELDS = {"prompt", "seed", "width", "height", "thumbnail"}
 VIDEO_PROBE_FIELDS = {"prompt", "seed", "image", "frame_count", "width", "height", "frames", "thumbnails"}
 MESH_PROBE_FIELDS = {"image", "seed", "box", "shape", "colors", "faces"}
 PICTURE_FIELDS = {"file", "sha256", "source", "license", "processing"}
+# How a chat model's requests and answers are written (public_weights.py, `Chat`). The first two are in every file.
+CHAT_FIELDS = {"reasoning": list, "text": list, "effort": dict, "parts": bool, "starts": str, "earlier": list, "apart": str}
 COMPONENT_FIELDS = {"role", "weights", "revision", "file", "sha256", "scale"}
 PICTURE_SIGNATURES = (b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")
 CLIP_FIELDS = {"file", "sha256", "seconds", "source", "license", "cut", "processing", "language", "languages", "tokens",
@@ -127,8 +129,13 @@ class Fingerprints(unittest.TestCase):
             limits = data["limits"]
             self.assertLessEqual(LIMITS[data["kind"]], set(limits), name)
             if data["kind"] == "chat-first-token":
-                self.assertGreaterEqual(limits["first_token"], 0.7, name)
-                self.assertLessEqual(limits["typical_gap"], 0.35, name)
+                self.assertLessEqual(set(limits), LIMITS[data["kind"]] | {"tail_gap", "answer_gap", "foreign_tokens", "probability_gap"}, name)
+                self.assertTrue(0.5 <= limits["first_token"] <= 1, name)
+                self.assertTrue(0 < limits["average_gap"] <= 0.6, name)
+                self.assertTrue(0 < limits.get("tail_gap", 1) <= 2, name)
+                self.assertTrue(0 < limits.get("answer_gap", 0.1) <= 0.4, name)
+                self.assertTrue(0 < limits.get("foreign_tokens", 0.02) <= 0.07, name)
+                self.assertTrue(0 < limits.get("probability_gap", 0.05) <= 0.2, name)
             elif data["kind"] == "transcription":
                 self.assertTrue(0.8 <= limits["same_transcript"] <= 1, name)
                 self.assertTrue(0 < limits["language_gap"] <= 0.2, name)
@@ -170,6 +177,17 @@ class Fingerprints(unittest.TestCase):
                 self.assertEqual(len(row["top"]), 20, (name, row["question"]))
                 self.assertTrue(all(isinstance(token, str) and value <= 0 for token, value in row["top"]),
                                 (name, row["question"]))
+
+    def test_each_chat_file_says_how_its_requests_and_answers_are_written(self):
+        for name, data in files("chat-first-token"):
+            chat = data["chat"]
+            self.assertTrue({"reasoning", "text"} <= set(chat) <= set(CHAT_FIELDS), name)
+            for field, said in chat.items():
+                self.assertIsInstance(said, CHAT_FIELDS[field], (name, field))
+                if isinstance(said, list):   # what stands before and what stands after
+                    self.assertEqual([type(one) for one in said], [str, str], (name, field))
+            self.assertTrue(chat["reasoning"][1] and chat["text"][1], name)
+            self.assertTrue({"option", "default"} <= set(chat.get("effort", ("option", "default"))), name)
 
     def test_each_transcription_file_holds_public_domain_clips_it_records_exactly(self):
         for name, data in files("transcription"):

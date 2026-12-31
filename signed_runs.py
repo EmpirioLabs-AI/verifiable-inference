@@ -118,11 +118,11 @@ def _from_sigstore(certificate):
 class Daily:
     """One such program. `workflow` runs it, `signed_file` is the SHA-256 of the file its results are signed for, and
     `first_day` is the first day that must have a result. A run executes and reads nothing in the files `no_part` names.
-    A file added later to a folder `grows` names changes nothing about the runs before it."""
+    One that was added later was not there for the runs before it either."""
 
-    def __init__(self, workflow, signed_file, first_day, no_part, grows=()):
+    def __init__(self, workflow, signed_file, first_day, no_part):
         self.workflow, self.signed_file, self.first_day = workflow, signed_file, first_day
-        self.no_part, self.grows = tuple(no_part), tuple(grows)
+        self.no_part = tuple(no_part)
 
     def changed_since(self, commit):
         """The files here that differ from `commit`, of those a run uses. None when git cannot tell."""
@@ -134,8 +134,7 @@ class Daily:
         if done.returncode:
             return None
         files = [line.split("\t", 1) for line in done.stdout.splitlines()]
-        return [name for how, name in files if name == self.workflow or not (
-            name.startswith(self.no_part) or how == "A" and name.startswith(self.grows))]
+        return [name for how, name in files if name == self.workflow or not (how == "A" or name.startswith(self.no_part))]
 
     def ran(self, certificate):
         """Which code gave a result, from the certificate its signature came with."""

@@ -130,7 +130,7 @@ class Case(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
         self.daily = sr.Daily(".github/workflows/a.yml", FILE, datetime.date(2026, 12, 30),
-                              no_part=(".git", "README.md", "tests/", "other.py"), grows=("grows/",))
+                              no_part=(".git", "README.md", "tests/", "other.py"))
 
 
 class Results(Case):
@@ -250,7 +250,7 @@ class Code(Case):
 
         git("init", "-q")
         no_part = ["README.md", "other.py", "tests/t.py", ".github/workflows/test.yml", ".gitattributes"]
-        part = [self.daily.workflow, "check_receipt.py", "grows/one.json", "grows/two.json", "keys/receipt-keys.json", "used.py"]
+        part = [self.daily.workflow, "check_receipt.py", "fingerprints/one.json", "keys/receipt-keys.json", "random.py", "used.py"]
         for name in no_part + part:
             write(name, "1\n")
         git("add", "-A")
@@ -260,17 +260,17 @@ class Code(Case):
             self.assertEqual(self.daily.changed_since(ran), [])
             for name in no_part:
                 write(name, "2\n")
-            write("grows/three.json", "added after the run\n")
+            for name in ("fingerprints/two.json", "another.py"):
+                write(name, "added after the run\n")
             git("add", "-A")
             git("commit", "-q", "-m", "two")
             self.assertEqual(self.daily.changed_since(ran), [])
-            for name in part[:-1]:
+            for name in part[:-2]:
                 write(name, "2\n")
-            write("random.py", "a file that would run in place of Python's own\n")
-            os.remove(os.path.join(clone, "used.py"))
-            os.remove(os.path.join(clone, "grows", "two.json"))
+            for name in part[-2:]:   # "random.py" ran in place of Python's own, and is gone since
+                os.remove(os.path.join(clone, name))
             git("add", "-A")
-            self.assertEqual(sorted(self.daily.changed_since(ran)), sorted(part + ["random.py"]))
+            self.assertEqual(sorted(self.daily.changed_since(ran)), sorted(part))
             self.assertIsNone(self.daily.changed_since("0" * 40))
         with mock.patch.object(rc, "HERE", tempfile.mkdtemp()):
             self.assertIsNone(self.daily.changed_since(ran))

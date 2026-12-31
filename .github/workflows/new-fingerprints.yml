@@ -1,0 +1,53 @@
+name: New fingerprints
+# When a chat or transcription fingerprint is added or changed, GitHub makes it
+# again from the public weights and signs that it matches (made-again.yml), so
+# no model is left out.
+on:
+  push:
+    branches: [main]
+    paths: ['fingerprints/*.json']
+
+permissions: {}
+
+jobs:
+  which:
+    name: Which ones are new
+    if: github.repository_owner == 'EmpirioLabs-AI'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      models: ${{ steps.which.outputs.models }}
+    steps:
+      - name: Get this commit and the one before the push
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          git init -q -b main .
+          for wait in 10 30 60 0; do
+            timeout 60 git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$BEFORE" "$GITHUB_SHA" && break
+            sleep "$wait"
+          done
+          git checkout -q "$GITHUB_SHA"
+      - name: Which ones are new
+        id: which
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          models=$(python3 make_fingerprint.py list --changed-since "$BEFORE")
+          echo "$models"
+          echo "models=$models" >> "$GITHUB_OUTPUT"
+
+  again:
+    name: Make it again
+    needs: which
+    if: needs.which.outputs.models != '[]'
+    permissions:
+      id-token: write # the identity GitHub gives this run, which signs the result
+      attestations: write # keeps the signed result
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.which.outputs.models) }}
+    uses: ./.github/workflows/made-again.yml
+    with:
+      model: ${{ matrix.model }}

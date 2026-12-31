@@ -54,7 +54,6 @@ OTHER_KINDS = {check_transcription.KIND: check_transcription, check_decision.KIN
                check_video.KIND: check_video, check_mesh.KIND: check_mesh}
 KINDS = ("chat-first-token",) + tuple(OTHER_KINDS)
 TOP = 20
-PROMPT_SLACK = 3  # a chat template may render a prompt a token or two longer or shorter, the same on every question
 # An answer whose first tokens are its template's framing, which the API leaves out, holds no token at max_tokens 1.
 # The question is then asked for this many tokens and the first one returned is read: the first token after the
 # framing, which depends only on the prompt.
@@ -62,6 +61,8 @@ ROOM = 8
 # Where the API returns fewer alternatives than asked, each question is asked this many times for one token: once at
 # temperature 0, so the most likely token comes back, then sampled. Each answer carries its token's own log-probability.
 SAMPLES = 4
+# How much one question counts for in the average gap at most, so that no single answer decides it.
+MOST = 1.0
 # A question whose most likely token is above this log-probability (above 99%) says almost nothing through the
 # weighted gap. When such questions alone could meet the first-token rule, only the other alternatives can tell two
 # models apart, so the fingerprint needs a limit on them (`tail_gap`) before the check can say it matches.
@@ -115,6 +116,7 @@ class Asker:
         self.model, self.fingerprint, self.key, self.keys = model, fingerprint, key, keys
         self.post = post or _post
         self.receipts = []
+        self.sampled = 0   # how many questions were read from sampled answers
 
     def first_token(self, question, temperature=1.0):
         for max_tokens in (1, ROOM):
@@ -142,11 +144,20 @@ class Asker:
         return [[token, sum(values) / len(values)] for token, values in seen.items()], (
             lengths.pop() if len(lengths) == 1 else None)
 
+    def read(self, question, samples=SAMPLES):
+        """The most likely first tokens and the prompt length. Once an answer comes without a full list of them, its question
+        and every later one are read from sampled answers."""
+        got, prompt_tokens = self.top(question) if not self.sampled else ([], None)
+        if len(got) < TOP:
+            self.sampled += 1
+            return self.sample(question, samples)
+        return got, prompt_tokens
+
 
 def score(rows, answers, limits):
     """The verdict on `answers` (for each row in order: [token, log-probability] pairs, and the prompt length) against
     a fingerprint's rows and limits."""
-    max_gap = float(limits.get("typical_gap", 0.15))
+    max_gap = float(limits.get("average_gap", 0.15))
     min_first = float(limits.get("first_token", 0.8))
     tail_limit = limits.get("tail_gap")
     same_first, near_certain = 0, 0
@@ -166,25 +177,23 @@ def score(rows, answers, limits):
         # Weighted by how likely the public weights find each token, so the tokens that carry the answer count most. An
         # answer that shares no token with them, or whose tokens come to more than 100%, is as far off as can be.
         weights = [2.718281828 ** reference[token] for token in read]
-        gaps.append(sum(w * abs(reference[t] - live.get(t, last)) for w, t in zip(weights, read)) / sum(weights)
-                    if common and sum(2.718281828 ** value for value in live.values()) <= 1.01 else float("inf"))
+        gaps.append(min(MOST, sum(w * abs(reference[t] - live.get(t, last)) for w, t in zip(weights, read)) / sum(weights))
+                    if common and sum(2.718281828 ** value for value in live.values()) <= 1.01 else MOST)
         others = [token for token in read if token != best]
         if others:
             tails.append(statistics.median(abs(reference[t] - live.get(t, last)) for t in others))
     n = len(rows)
-    typical = statistics.median(gaps) if gaps else float("inf")
-    tail = statistics.median(tails) if tails else None
-    # The prompt the model saw has to be the prompt that was sent: a chat template may differ by the same token or two
-    # on every question, and anything added to a prompt is longer than that.
-    same_prompt = len(offsets) == 1 and abs(next(iter(offsets))) <= PROMPT_SLACK
-    passed = len(answers) == n and same_first / n >= min_first and typical <= max_gap and same_prompt
-    tail_read = tail_limit is not None and tail is not None
-    if tail_read:
-        passed = passed and tail <= float(tail_limit)
-    decisive = tail_read or near_certain < min_first * n
+    average = statistics.fmean(gaps) if gaps else MOST
+    tail = statistics.median(tails) if tails and all(len(got) >= TOP for got, _ in answers) else None
+    # The prompt the model saw has to be the prompt that was sent, to the token: nothing was added to it.
+    same_prompt = offsets == {0}
+    passed = len(answers) == n and same_first / n >= min_first and average <= max_gap and same_prompt
+    if tail_limit is not None:   # it needs every list in full, because a few tokens are easier to get right
+        passed = passed and tail is not None and tail <= float(tail_limit)
+    decisive = tail_limit is not None or near_certain < min_first * n
     result = "matches" if passed and decisive else "CANNOT TELL" if passed else "DOES NOT MATCH"
     return {"result": result, "same_first": same_first, "questions": n, "needs": int(min_first * n + 0.999),
-            "typical_gap": typical, "limit": max_gap, "tail_gap": tail, "tail_limit": tail_limit,
+            "average_gap": average, "limit": max_gap, "tail_gap": tail, "tail_limit": tail_limit,
             "near_certain": near_certain, "shared": sum(shared) / n if n else 0.0, "prompt_as_sent": same_prompt,
             "offsets": sorted(offsets)[:4]}
 
@@ -192,22 +201,15 @@ def score(rows, answers, limits):
 def run_check(model, fingerprint, key, keys, samples=SAMPLES, post=None):
     """Ask every question; (the verdict, the receipt verdicts, how many questions were read from sampled answers)."""
     asker = Asker(model, fingerprint, key, keys, post=post)
-    answers, sampled = [], 0
-    for row in fingerprint["rows"]:
-        got, prompt_tokens = asker.top(row["question"]) if not sampled else ([], None)
-        if len(got) < TOP:
-            # No full list of the most likely tokens: this question and every later one are read from sampled answers.
-            got, prompt_tokens = asker.sample(row["question"], samples)
-            sampled += 1
-        answers.append((got, prompt_tokens))
-    return score(fingerprint["rows"], answers, fingerprint.get("limits") or {}), asker.receipts, sampled
+    answers = [asker.read(row["question"], samples) for row in fingerprint["rows"]]
+    return score(fingerprint["rows"], answers, fingerprint.get("limits") or {}), asker.receipts, asker.sampled
 
 
 def report(model, fingerprint, verdict, receipts, keys, sampled, seconds):
     print("%s against the fingerprint of %s: %s" % (model, fingerprint["weights"], verdict["result"]))
     print("  same most likely first token: %d of %d questions (needs %d)" % (
         verdict["same_first"], verdict["questions"], verdict["needs"]))
-    print("  typical gap between the log-probabilities: %.3f (limit %.2f)" % (verdict["typical_gap"], verdict["limit"]))
+    print("  average gap between the log-probabilities: %.3f (limit %.2f)" % (verdict["average_gap"], verdict["limit"]))
     if verdict["tail_limit"] is not None or verdict["result"] == "CANNOT TELL":
         print("  typical gap among the other alternatives: %s (limit %s)" % (
             "none read" if verdict["tail_gap"] is None else "%.3f" % verdict["tail_gap"],

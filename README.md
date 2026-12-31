@@ -28,9 +28,9 @@ Two checks that need nothing beyond Python itself (a video check also needs ffmp
 | --- | --- | --- | --- |
 | An answer came from EmpirioLabs, unchanged | Its [receipt](#receipts) | You, for any answer | EmpirioLabs, on every answer |
 | A model is the public model it's said to be | Its [fingerprint](#fingerprints) | You, at any time. GitHub, every day, for each chat and decision model | GitHub ([the daily check](#the-daily-check)) |
-| An answer you have is one the public model gives | Its [public weights](#fingerprints) | You, for text answers of `qwen3-5-4b` and `qwen3-5-9b` | You work it out yourself, from an answer EmpirioLabs signed |
+| An answer you have was written by the public model | Its [public weights](#fingerprints) | You, for text answers of every chat model. GitHub, every day, for new ones | You work it out yourself, from an answer EmpirioLabs signed. GitHub, for the new ones |
 | The weights each fingerprint names are public | The SHA-256 of every weight file on Hugging Face | GitHub, every day | GitHub ([the daily check](#the-daily-check)) |
-| A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub has done it for three models | GitHub, for those three ([fingerprints](#fingerprints)) |
+| A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub, for every chat model and `whisper-large-v3-turbo` | GitHub, for those ([fingerprints](#fingerprints)) |
 | Whether anyone opens a link inside a prompt | The [privacy test](#prompt-privacy) | You, with your own link. GitHub, every day | GitHub |
 | What EmpirioLabs' own checks found | The [signed results](#signed-results) | EmpirioLabs, every day | EmpirioLabs, with a copy in each daily check |
 
@@ -56,20 +56,20 @@ Python 3.9 or later. A chat model check asks each of its 50 questions with one o
 | [`ace-step-1-5-xl`](fingerprints/ace-step-1-5-xl.json) | Audio | [ACE-Step/acestep-v15-xl-turbo-diffusers](https://huggingface.co/ACE-Step/acestep-v15-xl-turbo-diffusers/tree/200ba991ae448051e14b0183157e35c2d27c9fb0) | `200ba991ae44` |  | 2026-11-25 |
 | [`aplomb-1`](fingerprints/aplomb-1.json) | Decision | [empiriolabsai/aplomb-1](https://huggingface.co/empiriolabsai/aplomb-1/tree/1225d382f51a29d04c888cdadc8b94f21261c7b2) | `1225d382f51a` |  | 2026-11-24 |
 | [`flux-2-klein-4b`](fingerprints/flux-2-klein-4b.json) | Image | [black-forest-labs/FLUX.2-klein-4B](https://huggingface.co/black-forest-labs/FLUX.2-klein-4B/tree/e7b7dc27f91deacad38e78976d1f2b499d76a294) | `e7b7dc27f91d` |  | 2026-11-25 |
-| [`gemma-4-26b-a4b`](fingerprints/gemma-4-26b-a4b.json) | Chat | [nvidia/Gemma-4-26B-A4B-NVFP4](https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4/tree/a19cfe00be84568a6867111c9a68c9c44fdcffe6) | `a19cfe00be84` | [empiriolabsai/Gemma-4-26B-A4B-NVFP4](https://huggingface.co/empiriolabsai/Gemma-4-26B-A4B-NVFP4/tree/7e10d0aec91f2f8e0675dcb0d98a0e145ed5a06f) `7e10d0aec91f` | 2026-12-06 |
+| [`gemma-4-26b-a4b`](fingerprints/gemma-4-26b-a4b.json) | Chat | [nvidia/Gemma-4-26B-A4B-NVFP4](https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4/tree/a19cfe00be84568a6867111c9a68c9c44fdcffe6) | `a19cfe00be84` | [empiriolabsai/Gemma-4-26B-A4B-NVFP4](https://huggingface.co/empiriolabsai/Gemma-4-26B-A4B-NVFP4/tree/7e10d0aec91f2f8e0675dcb0d98a0e145ed5a06f) `7e10d0aec91f` | 2026-12-31 |
 | [`glm-tts`](fingerprints/glm-tts.json) | Audio | [zai-org/GLM-TTS](https://huggingface.co/zai-org/GLM-TTS/tree/b3feb691fa4cf590eec4418f6275f95220e58844) | `b3feb691fa4c` |  | 2026-11-25 |
 | [`hunyuan-video-1-5`](fingerprints/hunyuan-video-1-5.json) | Video | [tencent/HunyuanVideo-1.5](https://huggingface.co/tencent/HunyuanVideo-1.5/tree/9b49404b3f5df2a8f0b31df27a0c7ab872e7b038) | `9b49404b3f5d` |  | 2026-11-25 |
 | [`lightonocr-3-4b`](fingerprints/lightonocr-3-4b.json) | OCR | [lightonai/LightOnOCR-3-4B](https://huggingface.co/lightonai/LightOnOCR-3-4B/tree/b71010f095dc3735de7ee6b9969bff8f8f50b39a) | `b71010f095dc` |  | 2026-11-25 |
 | [`minimax-music-3`](fingerprints/minimax-music-3.json) | Audio | [MiniMaxAI/MiniMax-Music3](https://huggingface.co/MiniMaxAI/MiniMax-Music3/tree/9c47cc42eb579455170bd868a600ac7096d7e5e0) | `9c47cc42eb57` |  | 2026-11-25 |
 | [`moss-image-turbo`](fingerprints/moss-image-turbo.json) | Image | [OpenMOSS-Team/MOSS-Image-SFT](https://huggingface.co/OpenMOSS-Team/MOSS-Image-SFT/tree/f972bd4b4b9e3852133cc5da954d87bc32cd8fb9) | `f972bd4b4b9e` |  | 2026-11-25 |
 | [`moss-video-and-audio`](fingerprints/moss-video-and-audio.json) | Video | [OpenMOSS-Team/MOVA-360p](https://huggingface.co/OpenMOSS-Team/MOVA-360p/tree/eab4aa91d6d5eb515e259a0c8533c90062b117a5) | `eab4aa91d6d5` |  | 2026-11-25 |
-| [`muse-glimmer-1-5-30b`](fingerprints/muse-glimmer-1-5-30b.json) | Chat | [meta-models/Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4/tree/10be8b0abc62ea899ac715f7d9ad29517b203604) | `10be8b0abc62` | [empiriolabsai/Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/empiriolabsai/Muse-Glimmer-1.5-30B-NVFP4/tree/06cd0356f07608e084fb6203bb57071f9f4fedee) `06cd0356f076` | 2026-12-19 |
-| [`muse-glimmer-30b`](fingerprints/muse-glimmer-30b.json) | Chat | [RadixArk/Muse-Glimmer-NVFP4](https://huggingface.co/RadixArk/Muse-Glimmer-NVFP4/tree/3f7428bda949d17f478e89b920374d622a4b9bb0) | `3f7428bda949` | [empiriolabsai/Muse-Glimmer-NVFP4](https://huggingface.co/empiriolabsai/Muse-Glimmer-NVFP4/tree/c665a0b9ed92e2a0926233fac306a90984a0a83d) `c665a0b9ed92` | 2026-11-24 |
-| [`qwen3-5-4b`](fingerprints/qwen3-5-4b.json) | Chat | [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a) | `851bf6e806ef` | [empiriolabsai/Qwen3.5-4B](https://huggingface.co/empiriolabsai/Qwen3.5-4B/tree/19967cc93c89dd7f3b5d5f0e600da3315a8719ea) `19967cc93c89` | 2026-11-23 |
-| [`qwen3-5-9b`](fingerprints/qwen3-5-9b.json) | Chat | [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B/tree/c202236235762e1c871ad0ccb60c8ee5ba337b9a) | `c20223623576` | [empiriolabsai/Qwen3.5-9B](https://huggingface.co/empiriolabsai/Qwen3.5-9B/tree/adf1c060280170614c4543b4998480d42023a496) `adf1c0602801` | 2026-11-23 |
-| [`qwen3-6-35b-a3b`](fingerprints/qwen3-6-35b-a3b.json) | Chat | [EschaLabs/Qwen3.6-35B-A3B-Escha-W2](https://huggingface.co/EschaLabs/Qwen3.6-35B-A3B-Escha-W2/tree/6072a54913552616b64599c30f5e8a3c8fecad9c) | `6072a5491355` | [empiriolabsai/Qwen3.6-35B-A3B-Escha-W2](https://huggingface.co/empiriolabsai/Qwen3.6-35B-A3B-Escha-W2/tree/e3a41aa3f2d20279d470fcdb9c13c8fe775463d5) `e3a41aa3f2d2` | 2026-11-24 |
-| [`qwen3-8-27b`](fingerprints/qwen3-8-27b.json) | Chat | [Inferact/Qwen3.8-27B-NVFP4](https://huggingface.co/Inferact/Qwen3.8-27B-NVFP4/tree/6128240ebaf4eaa7bad2b3d1c72c37d677c5f462) | `6128240ebaf4` | [empiriolabsai/Qwen3.8-27B-NVFP4](https://huggingface.co/empiriolabsai/Qwen3.8-27B-NVFP4/tree/983ef811b47bd9dc3405b1d372b9332e9371dd48) `983ef811b47b` | 2026-11-23 |
-| [`qwen4-35b-a3b`](fingerprints/qwen4-35b-a3b.json) | Chat | [local-inference-lab/Qwen4-35B-A3B-NVFP4](https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4/tree/42496ec4a707b56858943534cf3cd5b5aab93f15) | `42496ec4a707` | [empiriolabsai/Qwen4-35B-A3B-NVFP4](https://huggingface.co/empiriolabsai/Qwen4-35B-A3B-NVFP4/tree/49daaa4ab7e31807baa687a7656ae2ee88c3a361) `49daaa4ab7e3` | 2026-12-04 |
+| [`muse-glimmer-1-5-30b`](fingerprints/muse-glimmer-1-5-30b.json) | Chat | [meta-models/Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-NVFP4/tree/10be8b0abc62ea899ac715f7d9ad29517b203604) | `10be8b0abc62` | [empiriolabsai/Muse-Glimmer-1.5-30B-NVFP4](https://huggingface.co/empiriolabsai/Muse-Glimmer-1.5-30B-NVFP4/tree/06cd0356f07608e084fb6203bb57071f9f4fedee) `06cd0356f076` | 2026-12-31 |
+| [`muse-glimmer-30b`](fingerprints/muse-glimmer-30b.json) | Chat | [RadixArk/Muse-Glimmer-NVFP4](https://huggingface.co/RadixArk/Muse-Glimmer-NVFP4/tree/3f7428bda949d17f478e89b920374d622a4b9bb0) | `3f7428bda949` | [empiriolabsai/Muse-Glimmer-NVFP4](https://huggingface.co/empiriolabsai/Muse-Glimmer-NVFP4/tree/c665a0b9ed92e2a0926233fac306a90984a0a83d) `c665a0b9ed92` | 2026-12-31 |
+| [`qwen3-5-4b`](fingerprints/qwen3-5-4b.json) | Chat | [Qwen/Qwen3.5-4B](https://huggingface.co/Qwen/Qwen3.5-4B/tree/851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a) | `851bf6e806ef` | [empiriolabsai/Qwen3.5-4B](https://huggingface.co/empiriolabsai/Qwen3.5-4B/tree/19967cc93c89dd7f3b5d5f0e600da3315a8719ea) `19967cc93c89` | 2026-12-31 |
+| [`qwen3-5-9b`](fingerprints/qwen3-5-9b.json) | Chat | [Qwen/Qwen3.5-9B](https://huggingface.co/Qwen/Qwen3.5-9B/tree/c202236235762e1c871ad0ccb60c8ee5ba337b9a) | `c20223623576` | [empiriolabsai/Qwen3.5-9B](https://huggingface.co/empiriolabsai/Qwen3.5-9B/tree/adf1c060280170614c4543b4998480d42023a496) `adf1c0602801` | 2026-12-31 |
+| [`qwen3-6-35b-a3b`](fingerprints/qwen3-6-35b-a3b.json) | Chat | [EschaLabs/Qwen3.6-35B-A3B-Escha-W2](https://huggingface.co/EschaLabs/Qwen3.6-35B-A3B-Escha-W2/tree/6072a54913552616b64599c30f5e8a3c8fecad9c) | `6072a5491355` | [empiriolabsai/Qwen3.6-35B-A3B-Escha-W2](https://huggingface.co/empiriolabsai/Qwen3.6-35B-A3B-Escha-W2/tree/e3a41aa3f2d20279d470fcdb9c13c8fe775463d5) `e3a41aa3f2d2` | 2026-12-31 |
+| [`qwen3-8-27b`](fingerprints/qwen3-8-27b.json) | Chat | [Inferact/Qwen3.8-27B-NVFP4](https://huggingface.co/Inferact/Qwen3.8-27B-NVFP4/tree/6128240ebaf4eaa7bad2b3d1c72c37d677c5f462) | `6128240ebaf4` | [empiriolabsai/Qwen3.8-27B-NVFP4](https://huggingface.co/empiriolabsai/Qwen3.8-27B-NVFP4/tree/983ef811b47bd9dc3405b1d372b9332e9371dd48) `983ef811b47b` | 2026-12-31 |
+| [`qwen4-35b-a3b`](fingerprints/qwen4-35b-a3b.json) | Chat | [local-inference-lab/Qwen4-35B-A3B-NVFP4](https://huggingface.co/local-inference-lab/Qwen4-35B-A3B-NVFP4/tree/42496ec4a707b56858943534cf3cd5b5aab93f15) | `42496ec4a707` | [empiriolabsai/Qwen4-35B-A3B-NVFP4](https://huggingface.co/empiriolabsai/Qwen4-35B-A3B-NVFP4/tree/49daaa4ab7e31807baa687a7656ae2ee88c3a361) `49daaa4ab7e3` | 2026-12-31 |
 | [`soulx-podcast`](fingerprints/soulx-podcast.json) | Audio | [Soul-AILab/SoulX-Podcast-1.7B](https://huggingface.co/Soul-AILab/SoulX-Podcast-1.7B/tree/7d381e3aa4f2ac9e23201b57957fd0499f8f2fd1) | `7d381e3aa4f2` |  | 2026-11-25 |
 | [`stable-audio-3-medium`](fingerprints/stable-audio-3-medium.json) | Audio | [stabilityai/stable-audio-3-medium](https://huggingface.co/stabilityai/stable-audio-3-medium/tree/d4d3579395a8ac0df4ab13b5b1d7138ce7290f81) | `d4d3579395a8` |  | 2026-11-25 |
 | [`svi-2-0-pro`](fingerprints/svi-2-0-pro.json) | Video | [epfl-vita/svi-model](https://huggingface.co/epfl-vita/svi-model/tree/f9bdd50c57e4c28f0d088b6bad8afa3fdc3bc1ac) | `f9bdd50c57e4` |  | 2026-11-25 |
@@ -77,9 +77,13 @@ Python 3.9 or later. A chat model check asks each of its 50 questions with one o
 | [`whisper-large-v3-turbo`](fingerprints/whisper-large-v3-turbo.json) | Transcription | [openai/whisper-large-v3-turbo](https://huggingface.co/openai/whisper-large-v3-turbo/tree/41f01f3fe87f28c78e2fbf8b568835947dd65ed9) | `41f01f3fe87f` |  | 2026-11-24 |
 <!-- fingerprints:end -->
 
-Each file names the public repository, the exact revision and the SHA-256 of the model's weight files, and the settings a check needs to reproduce the answers. A chat file holds the questions with the 20 most likely first answer tokens and their log-probabilities. `make_fingerprint.py` makes a chat fingerprint again from the same public weights, and `make_fingerprint.py compare` reports how close two fingerprints are.
+Each file names the public repository, the exact revision and the SHA-256 of the model's weight files, and the settings a check needs to reproduce the answers.
 
-**Made again by GitHub.** GitHub has made the fingerprints of `qwen3-5-4b`, `qwen3-5-9b` and `whisper-large-v3-turbo` again from their public weights on its own servers and signed that each one matches the file here. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
+**Chat.** A chat file holds 50 questions and, for each, the 20 tokens the public weights find most likely to begin the answer, with their log-probabilities. Every question gives four people to choose from and has no right answer, so each model has its own, even within one family. The check asks for one token per question and says `matches` when the most likely token is the same on the share of questions the file states, and the average gap between the log-probabilities and the typical gap among the less likely tokens are within its limits. The published questions are the same for everyone. `python make_fingerprint.py new --model qwen3-5-9b --out new.json` makes a file with questions nobody has seen, or with yours, and `python check_model.py --model qwen3-5-9b --fingerprint new.json` checks the API with it. `make_fingerprint.py compare` reports how far apart two files are.
+
+`muse-glimmer-1-5-30b`, `muse-glimmer-30b` and `qwen4-35b-a3b` begin nearly every answer with the same word. Their questions tell them from the other models, but not from a program that just knows that word. What they write after it does: check an answer of theirs, as below.
+
+**Made again by GitHub.** GitHub makes every chat fingerprint, and the one of `whisper-large-v3-turbo`, again from the public weights on its own servers and signs that it matches the file here. It does this whenever such a file is added or changed. For a chat model it also makes a cheaper copy, with the weights of its layers rounded to 4 bits, or to 3 where 4 are published, and signs only if that copy does not match. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
 
 ```bash
 gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifiable-inference \
@@ -88,25 +92,44 @@ gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifia
   --deny-self-hosted-runners
 ```
 
-`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, with Python 3.11 or later and after `pip install torch transformers huggingface_hub safetensors numpy soundfile`. The other models need a graphics card, or a Hugging Face account that has accepted the owner's terms.
+`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, with Python 3.11 or later and after `pip install torch transformers huggingface_hub safetensors` (for `whisper-large-v3-turbo` also `numpy soundfile`). `--fewer-bits` tries the cheaper copy too. It needs 16 GB of memory for any of them, room on the disk for the weights, and no graphics card. The files of the other kinds have a `make` command of their own, named below. Some weights need a Hugging Face account that has accepted their owner's terms.
 
-**Any answer you have.** A fingerprint's questions are public, and a check's requests don't look like everyday ones. You can also check everyday answers of `qwen3-5-4b` and `qwen3-5-9b`, after you got them. Ask what you like, and keep both bodies as they were sent and received:
+**Any answer you have.** A fingerprint's questions are public, and a check's requests don't look like everyday ones. So you can also check everyday answers of every chat model, after you got them. Ask what you like, with `"logprobs": true` for the strictest check, and keep both bodies as they were sent and received:
 
 ```bash
 curl https://api.empiriolabs.ai/v1/chat/completions -H "Authorization: Bearer $EMPIRIOLABS_API_KEY" \
   -H "Content-Type: application/json" --data-binary @request.json -o response.json
 
-pip install torch transformers huggingface_hub safetensors
-python make_fingerprint.py answer --request request.json --response response.json
+pip install -U torch transformers huggingface_hub safetensors
+python check_answer.py --request request.json --response response.json
 ```
 
-The program checks the receipt and rebuilds what the model read and wrote, its reasoning included. Then it works out from the public weights which token they find most likely at every place, and how much less likely the one that was written is. At temperature 0 the two are nearly always the same, so the average gap between the log-probabilities is close to zero. It was 0.006 in 31 everyday answers of `qwen3-5-4b` and 0.012 in 31 of `qwen3-5-9b`. In answers the other of the two models had written, it was 0.25 and 0.30. The limit is 0.06.
+The program checks the receipt and rebuilds every token the model read and wrote, its reasoning included. Then it runs the model's public weights over them. Three numbers say how well the answer fits these weights, and each is close to 0 when they wrote it:
 
-- The request needs a system message, `"temperature": 0` and nothing but text: no pictures, tools or structured output. It can be streamed, and the model can reason.
-- Only places where the weights leave a choice count, and the program needs 100 of them. An everyday answer of 200 words usually has that many. A copied text has none, because any model would write it the same. Give the program several requests and responses at once when they are short, and it judges them together.
-- It downloads the weights (9 GB for `qwen3-5-4b`, 19 GB for `qwen3-5-9b`) and checks their SHA-256. It needs Python 3.11 or later and 16 GB of memory, but no graphics card. An answer of 1,000 tokens takes one to three minutes on GitHub's servers, a request of 10,000 tokens 10 to 15.
+- **The average gap** compares how likely the token was that was written with how likely a token is that the weights would write there themselves, in log-probabilities.
+- **Foreign tokens** are those the weights had practically ruled out: the tokens they find more likely already hold 97% of the chances. What chance allows of them is taken off.
+- **The API's own probabilities.** With `"logprobs": true` the answer says how likely every token was. This number is how far that is from what the public weights give, on average, in points of 100. Nobody can know these probabilities without running the model, and they change when its weights are rounded. So it also tells the model from a cheaper copy.
 
-**Mirrors.** A file may also name a `mirror`: a public copy of the same weight files under [empiriolabsai](https://huggingface.co/empiriolabsai), at its own exact revision. Every weight file the fingerprint lists has the same SHA-256 in the mirror as in the public repository it credits, so the fingerprint holds for both, and the mirror still has the files where the original no longer serves that revision. The table lists each mirror beside the weights it copies. `make_fingerprint.py make --weights <original> --revision <commit> --mirror empiriolabsai/<name>@<commit>` makes a chat fingerprint from the mirror's files and records both.
+This is what they were for answers at temperature 0:
+
+| Model | Gap and foreign tokens | From the closest other chat model | The API's probabilities | From the cheaper copy |
+| --- | --- | --- | --- | --- |
+| `gemma-4-26b-a4b` | 0.06, 0.4% | 2.12, 35.9% | 6.9 | 31.0 |
+| `muse-glimmer-1-5-30b` | 0.14, 1.3% | 0.94, 19.5% | 11.1 | 21.3 |
+| `muse-glimmer-30b` | 0.07, 0.3% | 1.03, 20.3% | 8.0 | 23.8 |
+| `qwen3-5-4b` | 0.01, 0.0% | 0.36, 4.6% | 2.4 | 8.2 |
+| `qwen3-5-9b` | 0.01, 0.0% | 0.46, 8.2% | 3.7 | 9.2 |
+| `qwen3-6-35b-a3b` | 0.00, 0.0% | 0.76, 14.9% | 1.4 | 7.1 |
+| `qwen3-8-27b` | 0.03, 0.0% | 0.77, 14.4% | 5.2 | 14.9 |
+| `qwen4-35b-a3b` | 0.16, 1.7% | 1.01, 19.4% | 11.1 | 46.8 |
+
+- With `--fewer-bits` the program holds your answer against the cheaper copy itself, so you can see that it doesn't match.
+- The request needs a system message and nothing but text: no pictures, tools, structured output, stop sequences or penalties. It can be a conversation, it can be streamed, the model can reason, and any temperature will do. If you want to check the answer long after, name `temperature`, `top_p` and `top_k` in the request, because the program looks up today's defaults for those you leave out.
+- System and developer messages reach the model first, as one, without the spaces at their ends. All other messages reach it as you sent them. The number of tokens read and written has to be the one the API counted. A few answers in a hundred can't be split into tokens from their text alone, because the model wrote a word in two parts or ended its reasoning with spaces. With `"logprobs": true` the API names every token, so nearly all of those can be checked too.
+- Only places where the weights leave a choice count, and the program needs 100 of them. At temperature 0, which is the strictest test, an everyday answer of 200 words usually has that many. Above it chance plays a part, so give the program several answers at once (`--request a.json b.json --response c.json d.json`), about 1,000 words together. When it can't tell, it says so.
+- It downloads the weights (9 GB for `qwen3-5-4b`, 46 GB for `qwen4-35b-a3b`) and checks their SHA-256. It needs Python 3.11 or later, no graphics card, and 16 GB of memory for conversations of up to about 10,000 tokens. Once the weights are downloaded, an answer of 1,000 tokens takes 1 to 11 minutes on GitHub's servers, and with `--fewer-bits` 7 minutes to about an hour.
+
+**Mirrors.** A file may also name a `mirror`: a public copy of the same weight files under [empiriolabsai](https://huggingface.co/empiriolabsai), at its own exact revision. Every weight file the fingerprint lists has the same SHA-256 in the mirror as in the public repository it credits, so the fingerprint holds for both, and the mirror still has the files where the original no longer serves that revision. The table lists each mirror beside the weights it copies. `make_fingerprint.py make` with `--mirror empiriolabsai/<name>@<commit>` makes a chat fingerprint from the mirror's files and records both.
 
 **Transcription.** A transcription file holds short public-domain clips, kept in the folder of the same name beside it with each clip's source and license, and for each clip the ten languages the public weights find most likely with their log-probabilities, the transcript's tokens and their average log-probability. The check sends each clip to `POST /v1/audio/transcriptions` with the settings the file states and says `matches` when the language and every transcript token are the same on the share of clips the file states, and the typical gaps between the language log-probabilities and between the average log-probabilities are within its limits. `check_transcription.py make` makes the file again from the same public weights.
 
@@ -146,8 +169,10 @@ To check a receipt you need the request body exactly as you sent it and the resp
 
 GitHub runs [`daily_check.py`](daily_check.py) on its own servers once a day and signs the result. The signed result is a [GitHub artifact attestation](https://docs.github.com/en/actions/concepts/security/artifact-attestations): it holds everything the check found and names the exact commit that ran. The program checks that:
 
-- every chat and decision model matches its fingerprint, with a valid receipt on every answer;
-- one chat model, `qwen3-5-4b` or `qwen3-5-9b`, also matches its public weights on 50 new questions. They are made up as they are asked, and only then does another of GitHub's servers work out the answers of the public weights. It isn't told what the live model answered;
+- every chat and decision model matches its fingerprint, with a valid receipt on every answer and not one token added to a prompt;
+- the chat models match their public weights on new requests too. Each of them gets the same 50 questions and five requests for longer texts, made up as they are sent. When all have answered, a GitHub server for each model works out from its public weights what they answer to the questions and whether they wrote the texts, and holds the probabilities the API gave for two of them against its own. It isn't told what the live model answered to the questions;
+- no model's answers to the new questions fit the public weights of another chat model;
+- GitHub has made every chat fingerprint, and the one of `whisper-large-v3-turbo`, [again](#fingerprints) and signed that it matches;
 - Hugging Face holds the weight files of every fingerprint with the same SHA-256, and the parts some models take from other repositories, and the API names the same repository and revision for the model;
 - the receipt keys the API publishes are the ones in this repository;
 - EmpirioLabs' [own results](#signed-results) are signed and current. Each daily result keeps a full copy of them.
@@ -162,7 +187,11 @@ gh attestation verify daily-check.txt --repo EmpirioLabs-AI/verifiable-inference
 python daily_check.py report daily.json
 ```
 
-`report` says what each day found, whether the code that ran is the code in your clone (`git diff <commit>` shows any change), and which days have no result.
+`report` says what each day found, whether the code that ran is the code in your clone (`git diff <commit>` shows any change), and which days have no result. After a week it also says how far each chat model is from its public weights on average, over all days and over the last seven, so that a change too small for one day shows.
+
+The result keeps what every chat model answered. So you can work out any of them again, for any day, on your own computer: `python daily_check.py again daily.json --model qwen4-35b-a3b`. It needs the same packages as [checking an answer](#fingerprints).
+
+**From your own account.** The daily check asks the models with an account of ours. To have GitHub ask with yours, fork this repository, add an API key of your own as the repository secret `EMPIRIOLABS_API_KEY`, and start the workflow "Daily check" in the fork's Actions tab, as often as you like. It does the same as here, except that nothing is signed, because the run is yours. One run costs less than $0.02 in requests, and GitHub's servers are free for a public fork. The workflow "Fingerprint made again" runs there too, without a key.
 
 Every run is also signed when it starts, before anything is known of its result, and [Sigstore's public log](https://docs.sigstore.dev/logging/overview/) keeps every signature, where nobody can delete it. So `report` also names each run that has no result: one that was stopped, one whose result was deleted, or one that is still running.
 
@@ -212,12 +241,12 @@ EmpirioLabs publishes the latest results of its own checks of every Native Infer
 - Fingerprints cover the models in the table above, at the settings each fingerprint was made with; `moss-video-and-audio` at 720p and `soulx-podcast` in dialect mode aren't covered yet. Every model check also checks the receipt on every answer.
 - The daily check asks the chat and decision models and compares the weights of every model with a fingerprint. `check_model.py` checks any of those models.
 - A few repositories on Hugging Face ask for an account and the owner's terms before a download. `report` names them.
-- A model check speaks for the answers it got, and a fingerprint's questions are fixed and public. For `qwen3-5-4b` and `qwen3-5-9b`, the daily check also asks new questions, and you can check [answers you already have](#fingerprints) to requests with `"temperature": 0`. For every other request, the receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
+- A model check speaks for the answers it got, and a fingerprint's questions are fixed and public. The daily check also sends the chat models requests nobody has seen, and you can check [any answer of theirs that you have](#fingerprints), if the request held nothing but text. For every other request, the receipt is EmpirioLabs' signed statement of which model answered. For image, video and 3D models and for `ace-step-1-5-xl` and `stable-audio-3-medium` you can also choose your own prompts, seeds and pictures, and for OCR models your own pages, so a check can use requests we have never seen.
 - The fingerprints of `glm-tts`, `minimax-music-3` and `soulx-podcast` were recorded from the models we serve, so their checks confirm that the model hasn't changed since.
-- These checks confirm the model, not the numeric precision it runs at or where it runs.
+- A check confirms the model, not where it runs or its exact numeric precision. For a chat model it also keeps out a cheaper copy, with the weights of its layers rounded to 4 bits, or to 3 where 4 are published. The strictest test is an answer with the API's own probabilities: it also keeps out the three 4-bit copies of `qwen3-5-4b` and `qwen3-5-9b` that others publish and we tried, one of which gets past the questions alone. An answer without them shows which model wrote it, not that its weights weren't rounded.
 - A receipt shows what EmpirioLabs returned for a request. It doesn't encrypt anything, and it doesn't show whether an answer is correct.
 - A privacy test shows whether a link in a request was opened. It can't show that nothing was read or stored.
-- GitHub's signature on a daily result shows which code ran, when, and what it reported. The test account, the privacy test's links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when a run starts. A check with your own key and a test with your own link rely on none of that.
+- GitHub's signature on a daily result shows which code ran, when, and what it reported. The test account, the privacy test's links and the record of opened links are EmpirioLabs' own, and anyone can see on GitHub when a run starts. A check with your own key, in [a fork](#the-daily-check) too, and a test with your own link rely on none of that.
 - The signed results are EmpirioLabs' statement of its own checks. The model checks above let you confirm them yourself.
 
 ## Report a problem

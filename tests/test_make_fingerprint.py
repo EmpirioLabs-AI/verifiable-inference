@@ -1,6 +1,6 @@
-"""Offline tests of making a published fingerprint again (make_fingerprint.py again) or with other questions (new), of
-checking an answer that was kept (answer), and of the workflows that have GitHub make fingerprints. Nothing is downloaded and no model runs: the packages it needs are stand-ins here.
-Run with: python -m unittest discover -s tests"""
+"""Offline tests of making a published fingerprint again (make_fingerprint.py again), with other questions (new) or for the
+first time (make), and of the workflows that have GitHub do it. Nothing is downloaded and no model runs: what the weights
+answer is given by each test. tests/test_public_weights.py runs real ones. Run with: python -m unittest discover -s tests"""
 import argparse
 import contextlib
 import hashlib
@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import types
@@ -16,20 +17,12 @@ from unittest import mock
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
+import check_answer  # noqa: E402
 import check_model  # noqa: E402
-import check_receipt  # noqa: E402
 import check_transcription  # noqa: E402
 import make_fingerprint  # noqa: E402
-from test_check_receipt import KEYS, receipt_for  # noqa: E402
 
 CHAT, SPEECH = "qwen3-5-4b", "whisper-large-v3-turbo"
-# The version of each file that GitHub made again. A file that changes fails here: run .github/workflows/made-again.yml
-# for it once it is on main, then change its line.
-MADE_AGAIN = {
-    "qwen3-5-4b": "b8949e1c5c14ab57f984c6c8a4ea9dafe76479c93df5281c4ae71f2654dbe2c6",
-    "qwen3-5-9b": "06ed77d62e251e8a18d3ec27b3615634e1d6a54553547a3f43abd66a7ed0271b",
-    "whisper-large-v3-turbo": "36240e092ec5cd605ced815c5fa423659f2c480eb16e202484604b76c8cf9940",
-}
 
 
 def text_of(*name):
@@ -42,16 +35,24 @@ def published(model):
     return json.loads(text_of("fingerprints", model + ".json"))
 
 
-class Model:
-    def eval(self):
-        return self
+CHATS = [name[:-len(".json")] for name in sorted(os.listdir(os.path.join(ROOT, "fingerprints")))
+         if name.endswith(".json") and published(name[:-len(".json")])["kind"] == "chat-first-token"]
+
+
+class Refused(Exception):
+    """A stand-in for what huggingface_hub raises: for good, or only for now (it does not give that status itself)."""
+
+    def __init__(self, said, status=None):
+        super().__init__(said)
+        self.response = status and types.SimpleNamespace(status_code=status)
 
 
 class Made(unittest.TestCase):
-    """`again` and `new` with stand-ins for the packages: what the weights answer is given by each test."""
+    """The commands with stand-ins for the packages: what the weights answer is given by each test."""
+    PLAIN, WHOLE = ["*.json", "*.jinja", "*.txt"], ["*.json", "*.jinja", "*.txt", "*.safetensors"]
 
-    def again(self, ours, answers, files=None, command="again", questions=None):
-        """(the exit status or what it stopped with, what it printed, the result it wrote or None, what it downloaded)"""
+    def run_it(self, ours, answers=(), files=None, command="again", questions=None, gone=types.MappingProxyType({}), copy=(), **options):
+        """(the exit status or what it stopped with, what it printed, the file it wrote or None, what it downloaded)"""
         asked, printed = [], io.StringIO()
         with tempfile.TemporaryDirectory() as folder:
             fingerprints, weights = os.path.join(folder, "fingerprints"), os.path.join(folder, "weights")
@@ -65,42 +66,40 @@ class Made(unittest.TestCase):
             for clip in ours.get("clips", []):
                 os.makedirs(os.path.dirname(os.path.join(fingerprints, clip["file"])), exist_ok=True)
                 with open(os.path.join(ROOT, "fingerprints", clip["file"]), "rb") as source, \
-                        open(os.path.join(fingerprints, clip["file"]), "wb") as copy:
-                    copy.write(source.read())
-            loads = types.SimpleNamespace(from_pretrained=lambda *_, **__: Model())
-            config = types.SimpleNamespace(from_pretrained=lambda *_, **__: types.SimpleNamespace(architectures=["Net"]))
-            packages = {
-                "torch": types.SimpleNamespace(__version__="2"),
-                "transformers": types.SimpleNamespace(__version__="5", AutoConfig=config, AutoTokenizer=loads, Net=loads),
-                "huggingface_hub": types.SimpleNamespace(
-                    snapshot_download=lambda *args, **kwargs: asked.append((args, kwargs)) or weights)}
+                        open(os.path.join(fingerprints, clip["file"]), "wb") as target:
+                    target.write(source.read())
+
+            def download(repository, revision, allow_patterns):
+                asked.append((repository, revision, allow_patterns))
+                status, times = gone.get(repository, (None, 0))
+                if sum(one[0] == repository for one in asked) <= times:
+                    raise Refused("sk-secret", status)
+                return weights
+
+            packages = {"torch": types.SimpleNamespace(__version__="2"), "transformers": types.SimpleNamespace(__version__="5"),
+                        "huggingface_hub": types.SimpleNamespace(snapshot_download=download),
+                        "public_weights": types.SimpleNamespace(Stored=lambda where, fewer_bits: types.SimpleNamespace(bits=4))}
             result, own = os.path.join(folder, "result.json"), ""
             if questions is not None:
                 own = os.path.join(folder, "questions.json")
                 with open(own, "w", encoding="utf-8") as handle:
                     json.dump(questions, handle)
-            given = dict(zip([row["question"] for row in ours.get("rows", [])], answers))
+            self.days, self.waited = [], []
 
-            def length_of(_, question):
-                return [0] * (7 + len(question) % 3)
+            def first_tokens(where, ours, questions, day, fewer_bits=False):
+                self.assertEqual((where, set(ours["chat"]) >= {"reasoning", "text"}), (weights, True))
+                self.days.append(day)
+                given = dict((row["question"], row) for row in (copy if fewer_bits else answers) if "question" in row)
+                return [given.get(one, {"question": one, "prompt_tokens": 9, "top": [["a", -0.5]]}) for one in questions]
 
-            def run(_, tokenizer, same):
-                lengths = {len(length_of(tokenizer, question)) for question in same}
-                self.assertEqual((len(lengths), lengths & self.lengths), (1, set()))   # each length once, all of it together
-                self.lengths |= lengths
-                return [given[question] if command == "again" else {"question": question, "prompt_tokens": 9, "top": [["a", -0.5]]}
-                        for question in same]
-
-            self.lengths = set()
+            args = dict(dict(model=ours["model"], result=result, out=result, questions=own, fewer_bits=False), **options)
             with mock.patch.dict(sys.modules, packages), contextlib.redirect_stdout(printed), \
                     mock.patch.object(check_model, "FINGERPRINTS", fingerprints), \
-                    mock.patch.object(make_fingerprint, "one_layer_at_a_time", lambda _: None), \
-                    mock.patch.object(make_fingerprint, "prompt_of", length_of), \
-                    mock.patch.object(make_fingerprint, "top_tokens", run), \
+                    mock.patch.object(make_fingerprint, "first_tokens", first_tokens), \
+                    mock.patch.object(make_fingerprint.time, "sleep", self.waited.append), \
                     mock.patch.object(check_transcription, "reference", lambda *_: answers):
                 try:
-                    status = getattr(make_fingerprint, command)(argparse.Namespace(
-                        model=ours["model"], result=result, out=result, questions=own))
+                    status = getattr(make_fingerprint, command)(argparse.Namespace(**args))
                 except SystemExit as stopped:
                     status = str(stopped)
             wrote = None
@@ -110,71 +109,146 @@ class Made(unittest.TestCase):
         return status, printed.getvalue(), wrote, asked
 
     def ours(self, model):
-        return dict(published(model), weight_files_sha256={"model.safetensors": hashlib.sha256(b"weights").hexdigest()})
+        return dict(published(model), weight_files_sha256={"model.safetensors": hashlib.sha256(b"weights").hexdigest()},
+                    made_at="2026-11-24T08:00:00Z")   # never the day these tests run on
 
     def test_the_same_numbers_match_and_the_result_says_from_which_weights(self):
-        for model, rows, said in ((CHAT, "rows", "the same most likely first token on 50 of 50 questions (needs 40), "
-                                                 "typical gap 0.000 (limit 0.15)"),
+        for model, rows, said in ((CHAT, "rows", "the same most likely first token on 50 of 50 questions (needs 48), "
+                                                 "average gap 0.0000 (limit 0.01)"),
                                   (SPEECH, "clips", "the same transcript on 12 of 12 clips, typical gaps 0.0000 and 0.0000")):
             ours = self.ours(model)
-            status, printed, result, asked = self.again(ours, ours[rows])
+            status, printed, result, asked = self.run_it(ours, ours[rows])
             self.assertEqual(status, 0)
             self.assertRegex(printed, r"%s, made again in \d+ s: matches, " % re.escape(model))
             self.assertEqual(result, {
                 "version": 1, "model": model, "matches": True, "compared": said, "weights": ours["weights"],
                 "revision": ours["revision"], "weight_files_sha256": ours["weight_files_sha256"],
                 "made_with": "transformers 5, torch 2, float32 on the CPU"})
-            self.assertEqual([(args, kwargs["revision"]) for args, kwargs in asked], [((ours["weights"],), ours["revision"])])
-            # Never code or a pickle from a repository.
-            self.assertEqual(asked[0][1]["allow_patterns"], ["*.json", "*.jinja", "*.txt", "*.safetensors"])
+            self.assertEqual(asked, [(ours["weights"], ours["revision"], self.WHOLE)], "never code or a pickle from a repository")
+            self.assertEqual(self.days, [ours["made_at"][:10]] if model == CHAT else [])
 
     def test_other_numbers_do_not_match_and_fail(self):
         chat, speech = self.ours(CHAT), self.ours(SPEECH)
-        other = [dict(row, top=[[token, value - 0.4] for token, value in row["top"]]) for row in chat["rows"]]
-        status, printed, result, _ = self.again(chat, other)
-        self.assertEqual((status, result["matches"]), (1, False))
-        self.assertIn("DOES NOT MATCH", printed)
-        status, _, result, _ = self.again(speech, [dict(clip, tokens=clip["tokens"][:-1]) for clip in speech["clips"]])
+        # The second is what a live model may be off by, and too much for the same weights run again by the same code.
+        for off, status in ((0.4, 1), (0.02, 1), (0.001, 0)):
+            other = [dict(row, top=[[token, value - off] for token, value in row["top"]]) for row in chat["rows"]]
+            said = self.run_it(chat, other)
+            self.assertEqual((said[0], said[2]["matches"], "DOES NOT MATCH" in said[1]), (status, not status, bool(status)))
+        status, _, result, _ = self.run_it(speech, [dict(clip, tokens=clip["tokens"][:-1]) for clip in speech["clips"]])
         self.assertEqual((status, result["matches"]), (1, False))
         self.assertIn("the same transcript on 0 of 12 clips", result["compared"])
+
+    def test_the_limits_must_not_let_a_copy_in_fewer_bits_pass(self):
+        ours = self.ours("qwen3-5-9b")
+        off = lambda by: [dict(row, top=[[token, value - by] for token, value in row["top"]]) for row in ours["rows"]]
+        # The second is what a live model may be off by, so such a copy would pass for it.
+        for by, status, said in ((0.6, 0, "DOES NOT MATCH"), (0.2, 1, "matches"), (0.0, 1, "matches")):
+            got, printed, result, _ = self.run_it(ours, ours["rows"], copy=off(by), fewer_bits=True)
+            self.assertEqual((got, result["matches"], self.days), (status, not status, [ours["made_at"][:10]] * 2))
+            self.assertIn("; a copy of the weights rounded to 4 bits, held to the limits of the fingerprint: %s, " % said, result["compared"])
+            self.assertIn("average gap %.3f" % by, result["compared"])
+            self.assertEqual("THESE LIMITS LET IT PASS" in printed, bool(status))
+        # It is not tried where the numbers are others anyway, nor for a transcription model.
+        self.assertEqual((self.run_it(ours, off(0.4), copy=off(0.6), fewer_bits=True)[0], len(self.days)), (1, 1))
+        speech = self.ours(SPEECH)
+        self.assertEqual((self.run_it(speech, speech["clips"], fewer_bits=True)[0], self.days), (0, []))
 
     def test_other_weights_are_refused_before_anything_runs(self):
         ours = self.ours(CHAT)
         for files in ({"model.safetensors": b"other"}, {"model.safetensors": b"weights", "more.safetensors": b""}):
-            status, _, result, _ = self.again(ours, [], files)
+            status, _, result, _ = self.run_it(ours, [], files)
             self.assertIn("does not hold the weight files the fingerprint names", status)
             self.assertIsNone(result)
 
     def test_a_clip_that_is_not_the_published_one_is_refused(self):
         ours = self.ours(SPEECH)
         ours["clips"][3] = dict(ours["clips"][3], sha256="0" * 64)
-        status, _, result, _ = self.again(ours, ours["clips"])
+        status, _, result, _ = self.run_it(ours, ours["clips"])
         self.assertIn("a clip here is not the one the fingerprint names", status)
         self.assertIsNone(result)
 
+    def test_the_mirror_stands_in_for_a_repository_that_no_longer_gives_its_files(self):
+        ours = self.ours(CHAT)
+        first, second = (ours["weights"], ours["revision"], self.WHOLE), (ours["mirror"]["repo"], ours["mirror"]["revision"], self.WHOLE)
+        for status in (404, 403, 401, 429, None):
+            gone = {ours["weights"]: (status, 99)}
+            done, printed, result, asked = self.run_it(ours, ours["rows"], gone=gone)
+            self.assertEqual((done, asked, result["weights"], "sk-secret" in printed), (0, [first, second], ours["weights"], False))
+            self.assertIn("%s at %s: Refused\n" % first[:2], printed)
+            done, _, result, _ = self.run_it(ours, ours["rows"], {"model.safetensors": b"other"}, gone=gone)
+            self.assertEqual(("does not hold the weight files" in done, result), (True, None), "the mirror has to hold the same files")
+
+    def test_a_download_that_is_turned_away_is_tried_again_for_a_while(self):
+        ours = self.ours(CHAT)
+        first, second = ours["weights"], ours["mirror"]["repo"]
+        for gone, tried, waited in (
+                ({first: (429, 2), second: (429, 1)}, [first, second] * 2, [60]),
+                ({first: (429, 3), second: (None, 99)}, [first, second] * 3 + [first], [60, 120, 240]),
+                ({first: (404, 99), second: (429, 2)}, [first, second, second, second], [60, 120])):
+            done, _, _, asked = self.run_it(ours, ours["rows"], gone=gone)
+            self.assertEqual((done, [one[0] for one in asked], self.waited), (0, tried, waited))
+        for statuses, waited in (((404, 403), []), ((404, 429), [60, 120, 240, 480]), ((429, None), [60, 120, 240, 480])):
+            with self.assertRaises(Refused):
+                self.run_it(ours, ours["rows"], gone={first: (statuses[0], 99), second: (statuses[1], 99)})
+            self.assertEqual(self.waited, waited)
+        del ours["mirror"]
+        with self.assertRaises(Refused):
+            self.run_it(ours, ours["rows"], gone={first: (404, 99)})
+        self.assertEqual(self.waited, [])
+
+    def test_what_is_beside_the_weights_comes_without_them(self):
+        ours, asked = self.ours(CHAT), []
+        packages = {"huggingface_hub": types.SimpleNamespace(snapshot_download=lambda *args, **kwargs: asked.append((args, kwargs)))}
+        with mock.patch.dict(sys.modules, packages):
+            make_fingerprint.downloaded(ours, weights=False)
+        self.assertEqual(asked, [((ours["weights"],), {"revision": ours["revision"], "allow_patterns": self.PLAIN})])
+
     def test_a_kind_it_cannot_make_is_refused_before_a_download(self):
-        other = "other questions have limits for %s only" % " and ".join(make_fingerprint.NEW_FOR)
         for ours, command, said in ((dict(self.ours(CHAT), kind="image"), "again", "is a fingerprint of kind image"),
-                                    (self.ours(SPEECH), "new", other), (dict(self.ours(CHAT), model="another"), "new", other)):
-            status, _, result, asked = self.again(ours, [], command=command)
+                                    (self.ours(SPEECH), "new", "only a chat model is asked other questions")):
+            status, _, result, asked = self.run_it(ours, [], command=command)
             self.assertIn(said, status)
             self.assertEqual((result, asked), (None, []))
 
+    def test_one_made_for_the_first_time_can_be_made_again(self):
+        ours = self.ours(CHAT)
+        questions = [row["question"] for row in ours["rows"]]
+        limits = dict((name, ours["limits"][name]) for name in ("average_gap", "first_token", "tail_gap"))   # the others are set by hand
+        first = dict(weights=ours["weights"], revision=ours["revision"], name="", mirror="%(repo)s@%(revision)s" % ours["mirror"], chat=CHAT,
+                     limit_gap=limits["average_gap"], limit_first=limits["first_token"], tail_gap=limits["tail_gap"])
+        _, _, made, asked = self.run_it(ours, ours["rows"], command="make", **first)
+        self.assertEqual(asked, [(ours["mirror"]["repo"], ours["mirror"]["revision"], self.WHOLE)], "from the copy it is told to take")
+        self.assertEqual({k: v for k, v in made.items() if k not in ("made_at", "made_with")},
+                         {k: v for k, v in dict(ours, limits=limits).items() if k not in ("made_at", "made_with")})
+        self.assertEqual((made["made_with"], self.days), (make_fingerprint.MADE_WITH, [made["made_at"][:10]]))
+        self.assertEqual(self.run_it(made, made["rows"])[0], 0)
+        self.assertEqual([row["question"] for row in made["rows"]], questions, "the same questions as every other chat model's")
+        _, _, made, _ = self.run_it(ours, command="make", questions=["Mine?"], **dict(
+            first, mirror="", limit_gap=0.3, limit_first=0.9, tail_gap=0.7))
+        self.assertEqual((made["limits"], [row["question"] for row in made["rows"]], "mirror" in made),
+                         ({"average_gap": 0.3, "first_token": 0.9, "tail_gap": 0.7}, ["Mine?"], False))
+        self.assertEqual(self.run_it(ours, command="make", **dict(first, mirror=""))[3], [(ours["weights"], ours["revision"], self.WHOLE)])
+        for mirror, name in (("someone/else@" + "a" * 40, ""), ("empiriolabsai/x", ""), (ours["weights"] + "@" + "a" * 40, ""),
+                             ("empiriolabsai/x@" + "a" * 40, "empiriolabsai/x")):   # the weights themselves are no copy of them
+            status, _, made, asked = self.run_it(ours, command="make", **dict(first, mirror=mirror, name=name))
+            self.assertEqual((status[:8], made, asked), ("--mirror", None, []))
+
     def test_a_fingerprint_with_new_questions_is_the_published_one_with_other_rows(self):
-        ours, others = self.ours(CHAT), ("rows", "made_at", "limits")
+        ours, others = self.ours(CHAT), ("rows", "made_at")
         for questions in (None, ["Mine?", "And \u00fc?"]):
-            status, printed, made, asked = self.again(ours, [], command="new", questions=questions)
+            status, printed, made, asked = self.run_it(ours, [], command="new", questions=questions)
             self.assertIsNone(status)
             self.assertEqual({k: v for k, v in made.items() if k not in others}, {k: v for k, v in ours.items() if k not in others})
-            self.assertEqual((made["limits"], made["made_at"] > ours["made_at"]), ({"typical_gap": 0.3, "first_token": 0.6}, True))
-            self.assertEqual([(args, kwargs["revision"]) for args, kwargs in asked], [((ours["weights"],), ours["revision"])])
+            self.assertGreater(made["made_at"], ours["made_at"])
+            self.assertEqual(asked, [(ours["weights"], ours["revision"], self.WHOLE)])
+            self.assertEqual(self.days, [made["made_at"][:10]])
             said = [row["question"] for row in made["rows"]]
             self.assertEqual(said if questions else len(set(said)), questions or make_fingerprint.NEW_QUESTIONS)
             self.assertEqual([one for one in said if one in printed], [])
         for questions in ([], "Mine?", {"a": 1}, [1], ["Mine?", None]):
-            status, _, made, asked = self.again(ours, [], command="new", questions=questions)
+            status, _, made, asked = self.run_it(ours, [], command="new", questions=questions)
             self.assertEqual((status, made, asked), ("--questions is a JSON list of questions", None, []))
-        status, _, made, _ = self.again(ours, [], {"model.safetensors": b"other"}, command="new")
+        status, _, made, _ = self.run_it(ours, [], {"model.safetensors": b"other"}, command="new")
         self.assertIn("does not hold the weight files the fingerprint names", status)
         self.assertIsNone(made)
 
@@ -182,293 +256,92 @@ class Made(unittest.TestCase):
         first, second = make_fingerprint.new_questions(), make_fingerprint.new_questions()
         self.assertEqual((len(set(first)), set(first) & set(second)), (make_fingerprint.NEW_QUESTIONS, set()))
         for question in first + second:
-            self.assertRegex(question, r"^It is \d+:\d\d on a \w+day in \w+\. [A-Z][^{}]+$")
+            self.assertRegex(question, r"^It is \d+:\d\d on a \w+day in \w+\. Who [^{}:]+: an? \w+, an? \w+, an? \w+ or an? \w+\? "
+                                       r"Answer with the single word only\.$")
             self.assertNotRegex(question, r"\b[Aa] [aeiou]|\b[Aa]n [^aeiou]")
+            people = re.findall(r"\w+", re.sub(r"\b(an?|or)\b", "", question[question.index(":", 12):question.index("?")]))
+            self.assertEqual((len(people), len(set(people))), (4, 4), question)
+        like = [re.compile(re.sub(r"\{\w+\}", "[^:]+", form.replace(" a ", " an? ")) + ":") for form in make_fingerprint.FORMS]
+        self.assertEqual([sum(bool(one.search(question)) for question in first) for one in like], [10] * 5)
         for form in make_fingerprint.FORMS:   # how many questions a form can give, whatever moment it starts with
-            many, slots = 24 * 60 * 7 * 12, re.findall(r"\{(\w+)\}", form)
+            many, slots = 1, re.findall(r"\{(\w+)\}", form + make_fingerprint.CHOICE)
             for n, kind in enumerate(slots):
                 many *= len(make_fingerprint.WORDS[kind]) - slots[:n].count(kind)
-            self.assertGreater(many, 10 ** 8, form)
+            self.assertGreater(many, 10 ** 9, form)
         self.assertEqual([kind for kind, words in make_fingerprint.WORDS.items() if len(set(words)) != len(words)], [])
 
 
-class Letters:
-    """A stand-in for a tokenizer: a token for every letter, 0 for the end, 1 for the end of the reasoning, and before the
-    answer ">", or "=>" where the model is told not to reason."""
-    eos_token_id = 0
-
-    @staticmethod
-    def apply_chat_template(messages, **how):
-        reasons = how.pop("enable_thinking")
-        assert how == {"add_generation_prompt": True, "tokenize": False}, how
-        return "".join(one["role"][0] + one["content"] for one in messages) + (">" if reasons else "=>")
-
-    @staticmethod
-    def encode(text, add_special_tokens):
-        assert add_special_tokens is False
-        return [ord(letter) for letter in text.replace("</think>", "\1")]
-
-
-class Writer:
-    """A stand-in for the public weights: after ">" they find the letters of `text` most likely, one after the other, and
-    any other token `gap` less. They are 99.9% sure of a space and leave a choice everywhere else."""
-
-    def __init__(self, text, gap):
-        self.text, self.gap = Letters.encode(text, False) + [0], gap
-
-    def model(self, input_ids):
-        (ids,) = input_ids
-        first = [None] * ids.index(ord(">")) + self.text + [None] * len(ids)
-        return types.SimpleNamespace(last_hidden_state=Table([first[:len(ids)]]))
-
-    def lm_head(self, places):
-        assert len(places) <= 256, "a long answer must not take all the memory"
-        return Table([Place(first, self.gap) for first in places])
-
-
-class Table(list):
-    def __getitem__(self, places):
-        if not isinstance(places, tuple):
-            return Table(list(self)[places]) if isinstance(places, slice) else list(self)[places]
-        return Table(list(self)[places[0]][places[1]])
-
-    def float(self):
-        return self
-
-
-class Place:
-    def __init__(self, first, gap):
-        self.first, self.gap, self.best = first, gap, -0.001 if first == ord(" ") else -0.5
-
-    def max(self):
-        return self.best
-
-    def __getitem__(self, token):
-        return self.best if token == self.first else self.best - self.gap
-
-
-class AnyAnswer(unittest.TestCase):
-    TEXT = ("It is blue because air scatters blue light more than red light, in every direction, all day long and everywhere. "
-            "At sunset the light comes a longer way through the air, so that most of the blue is gone and the red is left.")
-    CHOICES = len(TEXT.replace(" ", "")) + 1
-
-    def kept(self, text=TEXT, finish="stop", counted=0, messages=None, model=CHAT, signed=None, more=(), thought="", **fields):
-        """The two bodies of an exchange, signed; the API counts `counted` tokens more than there are."""
-        messages = messages or [{"role": "system", "content": "Be brief."}, {"role": "user", "content": "Why?"}]
-        request = json.dumps(dict({"model": model, "temperature": 0, "messages": messages}, **fields)).encode()
-        prompt = "".join(str(one["role"][0]) + str(one["content"]) for one in messages) + (">" if thought else "=>")
-        wrote = len(thought) + bool(thought and (text or finish == "stop")) + len(text or "") + (finish == "stop")
-        usage = {"prompt_tokens": len(prompt), "completion_tokens": wrote + counted}
-        if fields.get("stream"):
-            events = [{"choices": [{"index": 0, "delta": {"role": "assistant", "content": ""}, "finish_reason": None}]}] + [
-                {"choices": [{"index": 0, "delta": {"reasoning_content": one, "reasoning": one}, "finish_reason": None}]}
-                for one in re.findall(".{1,9}", thought)] + [
-                {"choices": [{"index": 0, "delta": {"content": text[n:n + 9]}, "finish_reason": None}]} for n in range(0, len(text), 9)] + [
-                {"choices": [{"index": 0, "delta": {}, "finish_reason": finish}]}, {"choices": [], "usage": usage}]
-            body = b"".join(b"data: " + json.dumps(one).encode() + b"\n\n" for one in events) + b": keep-alive\n\ndata: [DONE]\n\n"
-            return request, body + b": receipt " + json.dumps(receipt_for(request, body, model=signed or model)).encode() + b"\n\n"
-        said = dict({"role": "assistant", "content": text}, **({"reasoning_content": thought, "reasoning": thought} if thought else {}))
-        body = dict({"choices": [{"message": said, "finish_reason": finish}], "usage": usage}, **dict(more))
-        body = json.dumps(body).encode()
-        return request, body[:-1] + b',"receipt":' + json.dumps(receipt_for(request, body, model=signed or model)).encode() + b"}"
-
-    def check(self, *kept, public=TEXT, gap=1.0, drop=0):
-        """(the exit status or what it stopped with, what it printed, the models whose weights it went for)"""
-        printed, asked = io.StringIO(), []
-        ours = published(CHAT)
-        letters = types.SimpleNamespace(AutoTokenizer=types.SimpleNamespace(from_pretrained=lambda name, revision: (
-            Letters if revision == published(CHAT if name == ours["weights"] else "qwen3-5-9b")["revision"] else None)))
-        with tempfile.TemporaryDirectory() as folder:
-            paths = []
-            for number, bodies in enumerate(kept):
-                paths.append([os.path.join(folder, "%d-%s" % (number, kind)) for kind in ("request", "response")])
-                for path, body in zip(paths[-1], bodies):
-                    with open(path, "wb") as handle:
-                        handle.write(body)
-            torch = types.SimpleNamespace(tensor=lambda rows: rows, inference_mode=contextlib.nullcontext,
-                                          log_softmax=lambda rows, dim: rows)
-            with mock.patch.dict(sys.modules, {"torch": torch, "transformers": letters}), contextlib.redirect_stdout(printed), \
-                    mock.patch.object(check_receipt, "load_keys", lambda: KEYS), \
-                    mock.patch.object(make_fingerprint, "weights_of", lambda ours: asked.append(ours["model"]) or "folder"), \
-                    mock.patch.object(make_fingerprint, "loaded", lambda folder: (Writer(public, gap), None)):
-                try:
-                    status = make_fingerprint.main(["answer", "--request"] + [one[0] for one in paths] + ["--response"] + [
-                        one[1] for one in paths][drop:])
-                except SystemExit as stopped:
-                    status = str(stopped).replace(folder + os.sep, "")
-        return status, printed.getvalue(), asked
-
-    def test_an_answer_the_public_weights_write_matches_to_its_end(self):
-        for fields in ({}, {"reasoning_effort": "none"}, {"stream": True}, {"stream": True, "stream_options": {"include_usage": True}}):
-            for finish, ends in (("stop", 1), ("length", 0)):
-                places, choices = len(self.TEXT) + ends, self.CHOICES - 1 + ends
-                self.assertEqual(self.check(self.kept(finish=finish, **fields)), (
-                    0, "  %d of %d tokens read\nqwen3-5-4b against its public weights: matches\n  the token written is the most "
-                       "likely one at %d of %d places\n  the weights leave a choice at %d of them (needs %d)\n  average gap between "
-                       "the log-probabilities there: 0.000 (limit %.2f)\n  receipts: every answer signed by EmpirioLabs for "
-                       "qwen3-5-4b\n" % (places, places, places, places, choices, make_fingerprint.ENOUGH, make_fingerprint.ANSWER_GAP),
-                    [CHAT]), (fields, finish))
-        many = [{"role": "system", "content": "Hi"}, {"role": "user", "content": "a"}, {"role": "assistant", "content": "b"},
-                {"role": "user", "content": "c"}]
-        self.assertEqual(self.check(self.kept(messages=many, max_tokens=300, seed=1, user="me", top_p=1, stream=False))[0], 0)
-        self.assertEqual(self.check(self.kept(model="qwen3-5-9b"))[::2], (0, ["qwen3-5-9b"]))
-        self.assertEqual(self.check(self.kept(self.TEXT * 4), public=self.TEXT * 4)[0], 0, "a long one is read part by part")
-
-    def test_the_reasoning_is_judged_like_the_answer_but_not_where_it_ends(self):
-        thought = "Think: why is the sky blue? Blue light is scattered the most. That is it, and now I had better "
-        for fields in ({}, {"stream": True}, {"reasoning_effort": "low", "enable_thinking": True, "thinking_budget": 1024}):
-            for text, finish, ends in ((self.TEXT, "stop", 1), (self.TEXT, "length", 0), ("", "length", 0)):
-                kept, wrote = self.kept(text, finish=finish, thought=thought + (self.TEXT if not text else ""), **fields), (
-                    thought + self.TEXT if not text else thought + "~" + text)   # "~": the weights would have gone on
-                status, printed, _ = self.check(kept, public=wrote, gap=99.0)
-                places = len(thought + self.TEXT) + ends
-                self.assertEqual((status, "at %d of %d places\n" % (places, places) in printed), (0, True), (fields, text, finish, printed))
-                self.assertIn("  %d of %d tokens read\n" % ((places + bool(text),) * 2), printed)
-        for wrong in ("~" * 20 + thought[20:] + "~" + self.TEXT, thought + "~" + "~" * 20 + self.TEXT[20:]):
-            self.assertIn("DOES NOT MATCH", self.check(self.kept(thought=thought), public=wrong)[1])
-
-    def test_an_answer_of_other_weights_does_not(self):
-        limit, n = make_fingerprint.ANSWER_GAP, self.CHOICES
-        for total in (0.5 * limit * n, 0.9 * limit * n, 1.1 * limit * n, 9 * limit * n):
-            for wrong in (1, 20):   # one place far off counts as much as many that are a little off
-                status, printed, _ = self.check(self.kept(), public="~" * wrong + self.TEXT[wrong:], gap=total / wrong)
-                sure = self.TEXT[:wrong].count(" ")
-                self.assertIn("the most likely one at %d of %d places\n" % (len(self.TEXT) + 1 - wrong, len(self.TEXT) + 1), printed)
-                self.assertIn("log-probabilities there: %.3f (limit" % (total / (n + sure)), printed)
-                self.assertEqual((status, "DOES NOT MATCH" in printed), ((1, True) if total / (n + sure) > limit else (0, False)))
-        self.assertEqual(self.check(self.kept(), public=self.TEXT + " And more.", gap=100.0)[0], 1, "it ends too early")
-        spaces = self.check(self.kept(), public=self.TEXT.replace("blue", " blu"), gap=9.0)
-        self.assertIn("DOES NOT MATCH", spaces[1], "another token where the weights are sure of theirs")
-
-    def test_places_where_any_model_writes_the_same_decide_nothing(self):
-        copied = "a" + " " * 500
-        status, printed, _ = self.check(self.kept(copied), public=copied)
-        self.assertEqual((status, "against its public weights: CANNOT TELL\n" in printed), (1, True))
-        self.assertIn("the most likely one at 502 of 502 places\n  the weights leave a choice at 2 of them (needs", printed)
-        self.assertEqual(self.check(self.kept(copied), self.kept(), public=copied)[0], 1)
-
-    def test_short_answers_say_something_only_together(self):
-        most = make_fingerprint.ENOUGH - 1
-        for text, public in ((self.TEXT[:most], self.TEXT), (self.TEXT[:most], "~" * most), ("", self.TEXT)):
-            self.assertEqual(self.check(self.kept(text, finish="length"), public=public), (
-                "CANNOT TELL from %d tokens: give it more answers of qwen3-5-4b" % len(text), "", []))
-        status, printed, _ = self.check(self.kept(self.TEXT[:most + 5], finish="length"), public="~~" + self.TEXT[2:], gap=99.0)
-        self.assertEqual((status, "CANNOT TELL" in printed, "DOES NOT" in printed), (1, True, False), "too few places with a choice")
-        two = [self.kept(self.TEXT[:140], finish="length", messages=[{"role": "system", "content": one}]) for one in "ab"]
-        status, printed, _ = self.check(*two)
-        self.assertEqual((status, "at 280 of 280 places\n" in printed), (0, True))
-        again = self.kept(self.TEXT[:140], finish="length", messages=[{"role": "system", "content": "a"}], more={"id": "another"})
-        for kept in ((two[0], two[0]), (two[0], two[1], again)):
-            self.assertEqual(self.check(*kept)[::2], ("%d-response holds an answer that is already given" % (len(kept) - 1), []))
-
-    def test_what_cannot_be_checked_is_refused_before_the_weights_are_downloaded(self):
-        picture = [{"role": "system", "content": "Hi"}, {"role": "user", "content": [{"type": "text", "text": "a"}]}]
-        other = {"message": {"role": "assistant", "content": self.TEXT}, "finish_reason": "stop"}
-        for changes in (dict(temperature=0.7), dict(temperature=None), dict(response_format={}), dict(tools=[]), dict(stop=["."]),
-                        dict(presence_penalty=1), dict(messages=[{"role": "user", "content": "Why?"}]), dict(messages=picture),
-                        dict(messages=[{"role": "system", "content": "Hi", "name": "x"}]), dict(finish="tool_calls"), dict(finish=None),
-                        dict(more={"usage": None}), dict(more={"choices": []}), dict(more={"choices": [other, other]}),
-                        dict(finish="tool_calls", stream=True)):
-            status, _, asked = self.check(self.kept(**changes))
-            self.assertEqual((status.split(":")[0], asked), ("0-response cannot be checked", []), changes)
-        # An event is read whether or not a space follows its name, so none is left out unnoticed.
-        request, response = self.kept(stream=True)
-        covered = response[:response.rindex(b": receipt ")].replace(b"data: {", b"data:{", 3).replace(b"\n\n", b"\r\n\n")
-        signed = covered + b": receipt " + json.dumps(receipt_for(request, covered, model=CHAT)).encode() + b"\n\n"
-        self.assertEqual(self.check((request, signed))[0], 0)
-        request, response = self.kept()
-        for kept, said in ((((request, response.replace(b"blue", b"grey"))), "NOT VERIFIED: the receipt is for another response"),
-                           ((request + b" ", response), "NOT VERIFIED: the receipt is for another request")):
-            status, _, asked = self.check(self.kept("Another."), kept)
-            self.assertIn(said, status)
-            self.assertEqual(asked, [])
-        for kept in ([self.kept(model="gemma-4-26b-a4b")], [self.kept(), self.kept(model="qwen3-5-9b")]):
-            self.assertEqual(self.check(*kept)[::2], ("this checks the answers of one model at a time, qwen3-5-4b or qwen3-5-9b", []))
-        self.assertEqual(self.check(self.kept(), self.kept(), drop=1)[::2], ("give one response for each request", []))
-
-    def test_an_answer_signed_for_another_model_than_the_one_asked_does_not_match(self):
-        self.assertEqual(self.check(self.kept(model="qwen3-5-9b", signed=CHAT)), (
-            "0-response DOES NOT MATCH: the request asks for qwen3-5-9b, the receipt names qwen3-5-4b", "", []))
-
-    def test_an_answer_the_api_counts_otherwise_is_not_judged(self):
-        for kept in (self.kept(counted=1), self.kept(None, counted=300)):
-            status, printed, asked = self.check(kept)
-            self.assertTrue(status.startswith("an answer cannot be checked: the API counted "), status)
-            self.assertEqual((printed, asked), ("", []))
-
-
-class Weight:
-    """A stand-in for a layer's weight: its numbers as they were read, or widened."""
-    def __init__(self, data):
-        self.data = data
-
-
-class Numbers(str):
-    def float(self):
-        return Numbers(self + " in float32")
-
-
-class Layer:
-    def __init__(self, *weights):
-        self.weights, self.before, self.after = [Weight(Numbers(one)) for one in weights], None, None
-
-    def parameters(self, recurse=True):
-        assert recurse is False
-        return iter(self.weights)
-
-    def register_forward_pre_hook(self, hook):
-        self.before = hook
-
-    def register_forward_hook(self, hook):
-        self.after = hook
-
-
-class OneLayer(unittest.TestCase):
-    def test_a_layer_is_widened_while_it_runs_and_only_then(self):
-        layers = [Layer(), Layer("a", "b"), Layer("c")]
-        make_fingerprint.one_layer_at_a_time(types.SimpleNamespace(modules=lambda: iter(layers)))
-        self.assertEqual((layers[0].before, layers[0].after), (None, None))
-        layer = layers[1]
-        for _ in range(2):   # the second question too
-            layer.before(layer, ("input",))
-            self.assertEqual([one.data for one in layer.weights], ["a in float32", "b in float32"])
-            self.assertEqual([one.data for one in layers[2].weights], ["c"])
-            self.assertIsNone(layer.after(layer, ("input",), "output"))
-            self.assertEqual([one.data for one in layer.weights], ["a", "b"])
-
-
 class MadeAgain(unittest.TestCase):
-    def test_each_file_github_made_again_is_still_that_file(self):
-        for model, digest in MADE_AGAIN.items():
-            here = hashlib.sha256(text_of("fingerprints", model + ".json").encode("utf-8")).hexdigest()
-            self.assertEqual(here, digest, "%s changed: run made-again.yml for it, then change its line here" % model)
-            self.assertIn(published(model)["kind"], ("chat-first-token", check_transcription.KIND))
-
-    def test_the_readme_names_them_and_the_command_that_checks_the_signature(self):
+    def part(self, title):
         readme = text_of("README.md")
-        part = readme[readme.index("**Made again by GitHub.**"):]
-        part = part[:part.index("\n**")]
-        self.assertEqual(sorted(re.findall(r"`([a-z0-9-]+)`", part.split("\n\n")[0])), sorted(MADE_AGAIN))
+        part = readme[readme.index("**%s.**" % title):]
+        return part[:part.index("\n**")]
+
+    def test_the_readme_has_the_commands_that_check_the_signature_and_do_it_yourself(self):
+        part = self.part("Made again by GitHub")
         self.assertIn("""gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifiable-inference \\
   --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/made-again.yml@refs/heads/main" \\
   --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1" \\
   --deny-self-hosted-runners
 """, part)
+        self.assertIn("`python make_fingerprint.py again --model qwen3-5-9b`", part)
+        # It is said of every chat fingerprint and of this one, and `list`, which GitHub goes by, gives the same.
+        self.assertIn("GitHub makes every chat fingerprint, and the one of `%s`, again" % SPEECH, part)
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            make_fingerprint.main(["list"])
+        self.assertEqual(json.loads(printed.getvalue()), sorted(CHATS + [SPEECH]))
 
     def test_the_readme_says_what_the_check_of_any_answer_needs(self):
-        readme = text_of("README.md")
-        part = readme[readme.index("**Any answer you have.**"):]
-        part = part[:part.index("\n**")]
-        self.assertEqual(sorted(set(re.findall(r"`(qwen[a-z0-9-]+)`", part))), sorted(make_fingerprint.NEW_FOR))
+        part = self.part("Any answer you have")
         (command,) = [line.split()[1:] for line in part.splitlines() if line.startswith("python ")]
-        with mock.patch.object(make_fingerprint, "answer", lambda args: [args.request, args.response]):
-            self.assertEqual((command[0], make_fingerprint.main(command[1:])),
-                             ("make_fingerprint.py", [["request.json"], ["response.json"]]))
-        for said in ("The limit is %.2f." % make_fingerprint.ANSWER_GAP, "the program needs %d of them" % make_fingerprint.ENOUGH,
-                     'needs a system message, `"temperature": 0` and nothing but text'):
+        self.assertEqual(command, ["check_answer.py", "--request", "request.json", "--response", "response.json"])
+        for said in ("needs %d of them" % check_answer.ENOUGH, "hold %.0f%% of the chances" % (100 * check_answer.FOREIGN)):
             self.assertIn(said, part)
-        self.assertIn("one chat model, %s, also matches its public weights on %d new questions" % (
-            " or ".join("`%s`" % one for one in make_fingerprint.NEW_FOR), make_fingerprint.NEW_QUESTIONS), readme)
+        # Its table, by the limits in the files: what is said of a model itself is inside, and what is said of others is not.
+        rows = [[cell.strip(" `") for cell in line.strip("|").split("|")] for line in part.splitlines() if line.startswith("| `")]
+        self.assertEqual([row[0] for row in rows], CHATS)
+        for model, own, others, numbers, copy in rows:
+            with self.subTest(model):
+                limits = published(model)["limits"]
+                gap, foreign = limits.get("answer_gap", check_answer.LIMIT), 100 * limits.get("foreign_tokens", check_answer.FEW)
+                its, theirs = ([float(one.rstrip("%")) for one in said.split(", ")] for said in (own, others))
+                self.assertTrue(its[0] < gap and its[1] < foreign, own)
+                self.assertTrue(theirs[0] > gap or theirs[1] > foreign, others)
+                if "probability_gap" in limits:
+                    self.assertTrue(float(numbers) < 100 * limits["probability_gap"] < float(copy), (numbers, copy))
+                else:
+                    self.assertEqual((numbers, copy), ("not given", "not given"))
+
+    def test_the_list_names_the_files_that_a_commit_has_otherwise(self):
+        def git(*said):
+            return subprocess.run(["git", "-C", folder, "-c", "user.name=x", "-c", "user.email=x@example.org", "-c", "core.autocrlf=false", *said],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+
+        def listed(*said):
+            printed = io.StringIO()
+            with contextlib.redirect_stdout(printed), mock.patch.object(check_model, "FINGERPRINTS", folder):
+                make_fingerprint.main(["list", *said])
+            return json.loads(printed.getvalue())
+
+        def write(name, kind, revision):
+            with open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as handle:
+                json.dump({"kind": kind, "revision": revision}, handle)
+        with tempfile.TemporaryDirectory() as folder:
+            git("init", "-q")
+            for name, kind in (("a", "chat-first-token"), ("b", "chat-first-token"), ("c", "transcription"), ("d", "image")):
+                write(name, kind, 1)
+            git("add", ".")
+            git("commit", "-q", "-m", "one")
+            first = git("rev-parse", "HEAD")
+            self.assertEqual((listed(), listed("--changed-since", first)), (["a", "b", "c"], []))
+            write("b", "chat-first-token", 2)
+            write("d", "image", 2)
+            write("e", "chat-first-token", 1)
+            git("add", ".")
+            git("commit", "-q", "-m", "two")
+            self.assertEqual((listed("--changed-since", first), listed("--changed-since", "HEAD")), (["b", "e"], []))
+            self.assertEqual(listed("--changed-since", "0" * 40), ["a", "b", "c", "e"], "every one where nothing is known of that commit")
 
     def test_every_package_is_one_version_held_to_its_hash(self):
         lines = text_of("scripts", "made-again-packages.txt").splitlines()
@@ -477,55 +350,113 @@ class MadeAgain(unittest.TestCase):
         for line in packages:
             self.assertRegex(line, r"^[a-z0-9-]+==[0-9][0-9a-z.+]* --hash=sha256:[0-9a-f]{64}$")
 
-    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, ".github")), "a copy without the workflows")
-    def test_the_workflow_signs_only_what_matched_and_keeps_the_packages_from_the_signature(self):
-        workflow = text_of(".github", "workflows", "made-again.yml")
-        names = re.split(r"(?m)^  (\w+):\n", workflow[workflow.index("\njobs:\n"):])
-        jobs = dict(zip(names[1::2], names[2::2]))
+
+@unittest.skipUnless(os.path.isdir(os.path.join(ROOT, ".github")), "a copy without the workflows")
+class Workflows(unittest.TestCase):
+    def setUp(self):
+        self.text = dict((name, text_of(".github", "workflows", name + ".yml")) for name in ("made-again", "new-fingerprints", "daily-check"))
+        self.jobs = {}
+        for name, workflow in self.text.items():
+            parts = re.split(r"(?m)^  (\w+):\n", workflow[workflow.index("\njobs:\n"):])
+            self.jobs[name] = dict(zip(parts[1::2], parts[2::2]))
+
+    def test_github_signs_only_what_matched_and_keeps_the_packages_from_the_signature(self):
+        workflow, jobs = self.text["made-again"], self.jobs["made-again"]
         self.assertEqual(list(jobs), ["make", "sign"])
-        self.assertEqual(re.findall(r"(?m)^          - (\S+)$", workflow[:workflow.index("\njobs:\n")]), sorted(MADE_AGAIN))
-        self.assertNotIn("secrets.", workflow)
+        self.assertNotIn("secrets", workflow)
         self.assertIn("\npermissions: {}\n", workflow)
         self.assertNotIn("schedule:", workflow)
         self.assertNotIn("permissions:", jobs["make"])
         self.assertNotIn("uses:", jobs["make"])
-        self.assertIn("github.ref == 'refs/heads/main'", jobs["make"])
+        self.assertEqual(re.findall(r" if: (.+)", jobs["make"]), ["github.ref == 'refs/heads/main'"])
         self.assertIn("--no-deps --only-binary :all: --require-hashes", jobs["make"])
-        self.assertIn('make_fingerprint.py again --model "$MODEL" --result result.json\n', jobs["make"])
+        self.assertIn('make_fingerprint.py again --model "$MODEL" --fewer-bits --result result.json\n', jobs["make"])
         self.assertNotIn("continue-on-error", workflow)
         self.assertNotIn("run:", jobs["sign"])
         self.assertIn("\n    needs: make\n", jobs["sign"])
-        self.assertNotIn(" if:", jobs["sign"])   # it runs only when `make` ended well, which is when the two match
+        # It runs only when `make` ended well, which is when the two match and the copy in fewer bits does not. A fork makes
+        # one too, and signs nothing.
+        self.assertEqual(re.findall(r" if: (.+)", jobs["sign"]), ["github.repository == 'EmpirioLabs-AI/verifiable-inference'"])
         for line in ("subject-name: fingerprints/${{ inputs.model }}.json", "subject-digest: sha256:${{ needs.make.outputs.sha256 }}",
                      "predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1",
                      "predicate: ${{ needs.make.outputs.result }}"):
             self.assertIn("\n          %s\n" % line, jobs["sign"] + "\n")
-        daily = text_of(".github", "workflows", "daily-check.yml")
-        self.assertEqual(re.findall(r"uses: (\S+)", workflow), sorted(set(re.findall(r"uses: (\S+)", daily))))
+        self.assertEqual(re.findall(r"uses: (\S+)", workflow), sorted(set(re.findall(r"uses: (\S+)", self.text["daily-check"]))))
 
-    @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, ".github")), "a copy without the workflows")
-    def test_the_daily_job_that_works_out_new_answers_holds_nothing_and_is_not_told_the_live_ones(self):
-        daily, again = text_of(".github", "workflows", "daily-check.yml"), text_of(".github", "workflows", "made-again.yml")
-        names = re.split(r"(?m)^  (\w+):\n", daily[daily.index("\njobs:\n"):])
-        jobs = dict(zip(names[1::2], names[2::2]))
+    def test_every_fingerprint_that_is_added_or_changed_is_made_again_without_anybody_asking(self):
+        workflow, jobs = self.text["new-fingerprints"], self.jobs["new-fingerprints"]
+        self.assertIn("\non:\n  push:\n    branches: [main]\n    paths: ['fingerprints/*.json']\n", workflow)
+        self.assertIn("\npermissions: {}\n", workflow)
+        self.assertEqual((list(jobs), "secrets" in workflow, "continue-on-error" in workflow), (["which", "again"], False, False))
+        self.assertIn('models=$(python3 make_fingerprint.py list --changed-since "$BEFORE")\n', jobs["which"])
+        self.assertNotIn("permissions:", jobs["which"])
+        self.assertEqual(re.findall(r"uses: (\S+)", workflow), ["./.github/workflows/made-again.yml"])
+        self.assertIn("        model: ${{ fromJSON(needs.which.outputs.models) }}\n", jobs["again"])
+        self.assertIn("    with:\n      model: ${{ matrix.model }}\n", jobs["again"] + "\n")
+        for text in ("workflow_call:", "workflow_dispatch:"):
+            self.assertIn("\n  %s\n    inputs:\n      model:\n" % text, self.text["made-again"])
+
+    def test_the_daily_check_keeps_the_names_of_those_that_were(self):
+        step = self.jobs["daily-check"]["together"]
+        self.assertIn("""
+          : > made-again.txt
+          models=$(python3 make_fingerprint.py list)
+          for model in $(jq -r '.[]' <<< "$models"); do
+            for wait in 10 30 0; do
+              if gh attestation verify "fingerprints/$model.json" --repo EmpirioLabs-AI/verifiable-inference --deny-self-hosted-runners \\
+                --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/made-again.yml@refs/heads/main" \\
+                --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1"; then
+                echo "$model" >> made-again.txt
+                break
+              fi
+              sleep "$wait"
+            done
+          done
+""", step)
+        self.assertLess(step.index("made-again.txt"), step.index("daily_check.py add"))
+
+    def test_the_daily_jobs_that_run_public_weights_hold_nothing_and_are_not_told_the_live_answers(self):
+        again, jobs = self.text["made-again"], self.jobs["daily-check"]
         for word in ("secrets.", "permissions:", "uses:", "environment:", "continue-on-error"):
             self.assertNotIn(word, jobs["new"])
-        self.assertEqual(re.findall(r"needs\.(\S+)", jobs["new"]), ["check.outputs.model", "check.outputs.questions"])
+        self.assertEqual(set(re.findall(r"needs\.([\w.]+)", jobs["new"])), {"parts.outputs.parts"})
         install = again[again.index("      - name: Install the packages\n"):again.index("      - name: Make the")]
         self.assertIn(install, jobs["new"])
         self.assertIn("""
-          printf %s "$QUESTIONS" > questions.json
-          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py new --model "$MODEL" --questions questions.json --out new.json
-          echo "new=$(cat new.json)" >> "$GITHUB_OUTPUT"
-""", jobs["new"])
-        # The model is drawn among the chat models GitHub made again, and nothing shows a question before it is asked.
-        self.assertIn("""
+        env:
+          PART: ${{ toJSON(fromJSON(needs.parts.outputs.parts).parts[matrix.model]) }}
+          NUMBER: ${{ strategy.job-index }}
         run: |
-          model=$(shuf -n 1 -e %s)
-          python3 daily_check.py run --new-for "$model" --questions questions.json --result result.json
-          echo "model=$model" >> "$GITHUB_OUTPUT"
-""" % " ".join(make_fingerprint.NEW_FOR), jobs["check"])
-        self.assertEqual(set(make_fingerprint.NEW_FOR) - set(MADE_AGAIN), set(), "GitHub's server can run their weights")
+          printf %s "$PART" > part.json
+          for wait in 60 0; do
+            "$RUNNER_TEMP/packages/bin/python" daily_check.py work-out --part part.json --to worked-out.json && break
+            sleep "$wait"
+          done
+          made=$(cat worked-out.json)
+          echo "new$NUMBER=$made" >> "$GITHUB_OUTPUT"
+""", jobs["new"])
+        self.assertIn("""
+          python3 daily_check.py parts --result result.json --to parts.json
+          echo "parts=$(cat parts.json)" >> "$GITHUB_OUTPUT"
+""", jobs["parts"] + "\n")
+        self.assertIn("\n          python3 daily_check.py run --result result.json\n", jobs["check"])
+
+    def test_every_chat_model_has_a_server_of_its_own_every_day(self):
+        jobs = self.jobs["daily-check"]
+        self.assertIn("""
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.parts.outputs.parts).models }}
+""", jobs["new"])
+        outputs = re.findall(r"(?m)^      new(\d+): \$\{\{ steps\.make\.outputs\.new(\d+) \}\}$", jobs["new"])
+        self.assertEqual(outputs, [(str(number), str(number)) for number in range(len(outputs))])
+        self.assertLessEqual(max(8, len(CHATS)), len(outputs), "add outputs to the job, one for each chat model")
+        self.assertIn("          NEW: ${{ toJSON(needs.new.outputs) }}\n", jobs["together"])
+        self.assertIn("""
+          printf %s "$NEW" > worked-out.json
+          python3 daily_check.py add --result result.json --worked-out worked-out.json --made-again made-again.txt --to whole.json
+""", jobs["together"])
 
 
 if __name__ == "__main__":

@@ -85,8 +85,7 @@ DAILY = signed_runs.Daily(
     first_day=datetime.date(2026, 12, 30),
     no_part=(".git", "LICENSE", "README.md", EXPLAINED, "scripts/", "tests/", "daily", "make_fingerprint.py",
              "check_audio.py", "check_decision.py", "check_image.py", "check_mesh.py", "check_model.py", "check_ocr.py",
-             "check_transcription.py", "check_video.py"),
-    grows=("fingerprints/", SETTINGS + "/"))
+             "check_transcription.py", "check_video.py", "check_answer.py", "public_weights.py"))
 ENDPOINTS = {"chat": "/chat/completions", "decision": "/decisions"}
 FIELDS = {"chat": {"messages", "max_tokens", "temperature", "stream", "cache_salt"}, "decision": {"state", "questions"}}
 ATTEMPTS = 10   # how many attempts of one run, and

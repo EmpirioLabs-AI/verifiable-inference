@@ -1,23 +1,24 @@
 name: Fingerprint made again
 # Makes one model's fingerprint again from its public weights, on GitHub's
-# servers. When it matches the file published here, GitHub signs that for the
-# file as an artifact attestation: it names this workflow and the commit that
-# ran, and holds how close the two are. README.md, "Fingerprints", has the
-# command that checks it.
+# servers. When it matches the file published here, and a copy of the weights in
+# fewer bits does not, GitHub signs that for the file as an artifact
+# attestation: it names this workflow and the commit that ran, and holds how
+# close the two are. README.md, "Fingerprints", has the command that checks it.
 #
-# Started by hand, once for each version of a file. The models are the ones
-# whose weights an ordinary GitHub server can run.
+# new-fingerprints.yml runs it for each file that is added or changed. It can be
+# started by hand too, also in a fork, where nothing is signed.
 on:
+  workflow_call:
+    inputs:
+      model:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       model:
-        description: The model ID
+        description: The model ID, a chat model's or whisper-large-v3-turbo
         required: true
-        type: choice
-        options:
-          - qwen3-5-4b
-          - qwen3-5-9b
-          - whisper-large-v3-turbo
+        type: string
 
 permissions: {}
 
@@ -26,7 +27,7 @@ jobs:
   # held to the SHA-256 in scripts/made-again-packages.txt.
   make:
     name: Make the fingerprint again
-    if: github.repository_owner == 'EmpirioLabs-AI' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 340
     outputs:
@@ -51,13 +52,14 @@ jobs:
         env:
           MODEL: ${{ inputs.model }}
         run: |
-          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py again --model "$MODEL" --result result.json
+          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py again --model "$MODEL" --fewer-bits --result result.json
           echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
           echo "sha256=$(sha256sum "fingerprints/$MODEL.json" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
   sign:
     name: Sign that it matches
     needs: make
+    if: github.repository == 'EmpirioLabs-AI/verifiable-inference'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -6,6 +6,9 @@ name: Daily check
 #
 # GitHub starts scheduled runs late, often by hours. The second time of day runs
 # only when the first did not pass.
+#
+# A fork runs it too, when it is started by hand and with an API key of its own
+# in the secret EMPIRIOLABS_API_KEY. Nothing is signed there.
 on:
   schedule:
     - cron: '41 3 * * *'
@@ -22,7 +25,7 @@ concurrency:
 jobs:
   due:
     name: Is today's check still to run
-    if: github.repository_owner == 'EmpirioLabs-AI' && github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && (github.event_name != 'schedule' || github.repository == 'EmpirioLabs-AI/verifiable-inference')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -49,7 +52,7 @@ jobs:
       # Before anything is known of the result: Sigstore's public log keeps this
       # signature, so a run that is stopped later still shows.
       - name: Sign that the check starts
-        if: steps.today.outputs.due == 'true'
+        if: steps.today.outputs.due == 'true' && github.repository == 'EmpirioLabs-AI/verifiable-inference'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: daily-check.txt
@@ -58,7 +61,7 @@ jobs:
           predicate: '{"run": ${{ github.run_number }}, "attempt": ${{ github.run_attempt }}}'
 
   # The only job that holds the API key runs no action, only this repository's
-  # own code.
+  # own code. The result goes on in parts, because a variable holds 128 KiB.
   check:
     name: Run the check
     needs: due
@@ -67,9 +70,10 @@ jobs:
     timeout-minutes: 120
     environment: daily-check # open to main only
     outputs:
-      model: ${{ steps.run.outputs.model }}
-      questions: ${{ steps.run.outputs.questions }}
-      result: ${{ steps.run.outputs.result }}
+      result0: ${{ steps.run.outputs.result0 }}
+      result1: ${{ steps.run.outputs.result1 }}
+      result2: ${{ steps.run.outputs.result2 }}
+      result3: ${{ steps.run.outputs.result3 }}
     steps:
       - name: Get this commit
         run: |
@@ -84,23 +88,69 @@ jobs:
         env:
           EMPIRIOLABS_API_KEY: ${{ secrets.EMPIRIOLABS_API_KEY }}
         run: |
-          model=$(shuf -n 1 -e qwen3-5-4b qwen3-5-9b)
-          python3 daily_check.py run --new-for "$model" --questions questions.json --result result.json
-          echo "model=$model" >> "$GITHUB_OUTPUT"
-          echo "questions=$(cat questions.json)" >> "$GITHUB_OUTPUT"
-          echo "result=$(cat result.json)" >> "$GITHUB_OUTPUT"
+          python3 daily_check.py run --result result.json
+          split -b 100000 -d -a 1 result.json part
+          for part in part?; do echo "result${part#part}=$(cat "$part")" >> "$GITHUB_OUTPUT"; done
 
-  # Works out what the public weights answer to the new questions, which have
-  # been asked by now. It is not told what the live model answered, holds no
-  # secret and cannot sign: it runs packages from other projects, each held to
-  # the SHA-256 in scripts/made-again-packages.txt.
-  new:
-    name: Work out the answers to the new questions
+  # Every chat model has answered the new questions by now. Each gets a server of
+  # its own below, and here the part of the result which that server needs. What
+  # the live model answered to the questions stays out of it. All that one job
+  # hands on may be 1 MB, so this is not done in the job above.
+  parts:
+    name: Give each server its part
     needs: check
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 10
     outputs:
-      new: ${{ steps.make.outputs.new }}
+      parts: ${{ steps.make.outputs.parts }}
+    steps:
+      - name: Get this commit
+        run: |
+          git init -q -b main .
+          for wait in 10 30 60 0; do
+            timeout 60 git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            sleep "$wait"
+          done
+          git checkout -q FETCH_HEAD
+      - name: Make the parts
+        id: make
+        env:
+          RESULT0: ${{ needs.check.outputs.result0 }}
+          RESULT1: ${{ needs.check.outputs.result1 }}
+          RESULT2: ${{ needs.check.outputs.result2 }}
+          RESULT3: ${{ needs.check.outputs.result3 }}
+        run: |
+          printf %s "$RESULT0$RESULT1$RESULT2$RESULT3" > result.json
+          python3 daily_check.py parts --result result.json --to parts.json
+          echo "parts=$(cat parts.json)" >> "$GITHUB_OUTPUT"
+
+  # Runs a model's public weights: works out their answers to the questions, and
+  # whether they wrote the live model's texts. It holds no secret and cannot
+  # sign, because it runs packages from other projects, each held to the SHA-256
+  # in scripts/made-again-packages.txt.
+  new:
+    name: Work out ${{ matrix.model }}
+    needs: parts
+    if: ${{ fromJSON(needs.parts.outputs.parts).models[0] }}
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ${{ fromJSON(needs.parts.outputs.parts).models }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs: # one for each server
+      new0: ${{ steps.make.outputs.new0 }}
+      new1: ${{ steps.make.outputs.new1 }}
+      new2: ${{ steps.make.outputs.new2 }}
+      new3: ${{ steps.make.outputs.new3 }}
+      new4: ${{ steps.make.outputs.new4 }}
+      new5: ${{ steps.make.outputs.new5 }}
+      new6: ${{ steps.make.outputs.new6 }}
+      new7: ${{ steps.make.outputs.new7 }}
+      new8: ${{ steps.make.outputs.new8 }}
+      new9: ${{ steps.make.outputs.new9 }}
+      new10: ${{ steps.make.outputs.new10 }}
+      new11: ${{ steps.make.outputs.new11 }}
     steps:
       - name: Get this commit
         run: |
@@ -115,18 +165,22 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/packages"
           "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
             --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt
-      - name: Work out the answers from the public weights
+      - name: Run its public weights
         id: make
         env:
-          MODEL: ${{ needs.check.outputs.model }}
-          QUESTIONS: ${{ needs.check.outputs.questions }}
+          PART: ${{ toJSON(fromJSON(needs.parts.outputs.parts).parts[matrix.model]) }}
+          NUMBER: ${{ strategy.job-index }}
         run: |
-          printf %s "$QUESTIONS" > questions.json
-          "$RUNNER_TEMP/packages/bin/python" make_fingerprint.py new --model "$MODEL" --questions questions.json --out new.json
-          echo "new=$(cat new.json)" >> "$GITHUB_OUTPUT"
+          printf %s "$PART" > part.json
+          for wait in 60 0; do
+            "$RUNNER_TEMP/packages/bin/python" daily_check.py work-out --part part.json --to worked-out.json && break
+            sleep "$wait"
+          done
+          made=$(cat worked-out.json)
+          echo "new$NUMBER=$made" >> "$GITHUB_OUTPUT"
 
-  # Runs without the answers too: everything else the check found is signed, and
-  # the result says that they are missing.
+  # Runs without some of them too: everything else the check found is signed, and
+  # the result says which are missing.
   together:
     name: Put the two together
     needs: [check, new]
@@ -134,7 +188,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
-      result: ${{ steps.add.outputs.result }}
+      result0: ${{ steps.add.outputs.result0 }}
+      result1: ${{ steps.add.outputs.result1 }}
+      result2: ${{ steps.add.outputs.result2 }}
+      result3: ${{ steps.add.outputs.result3 }}
     steps:
       - name: Get this commit
         run: |
@@ -144,39 +201,67 @@ jobs:
             sleep "$wait"
           done
           git checkout -q FETCH_HEAD
+      - name: Look for GitHub's signature under every fingerprint it made again
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          : > made-again.txt
+          models=$(python3 make_fingerprint.py list)
+          for model in $(jq -r '.[]' <<< "$models"); do
+            for wait in 10 30 0; do
+              if gh attestation verify "fingerprints/$model.json" --repo EmpirioLabs-AI/verifiable-inference --deny-self-hosted-runners \
+                --cert-identity "https://github.com/EmpirioLabs-AI/verifiable-inference/.github/workflows/made-again.yml@refs/heads/main" \
+                --predicate-type "https://github.com/EmpirioLabs-AI/verifiable-inference/made-again/v1"; then
+                echo "$model" >> made-again.txt
+                break
+              fi
+              sleep "$wait"
+            done
+          done
       - name: Put the two together
         id: add
         env:
-          RESULT: ${{ needs.check.outputs.result }}
-          NEW: ${{ needs.new.outputs.new }}
+          RESULT0: ${{ needs.check.outputs.result0 }}
+          RESULT1: ${{ needs.check.outputs.result1 }}
+          RESULT2: ${{ needs.check.outputs.result2 }}
+          RESULT3: ${{ needs.check.outputs.result3 }}
+          NEW: ${{ toJSON(needs.new.outputs) }}
         run: |
-          printf %s "$RESULT" > result.json
-          printf %s "$NEW" > new.json
-          python3 daily_check.py add --result result.json --new new.json --to whole.json
-          echo "result=$(cat whole.json)" >> "$GITHUB_OUTPUT"
+          printf %s "$RESULT0$RESULT1$RESULT2$RESULT3" > result.json
+          printf %s "$NEW" > worked-out.json
+          python3 daily_check.py add --result result.json --worked-out worked-out.json --made-again made-again.txt --to whole.json
+          split -b 100000 -d -a 1 whole.json part
+          for part in part?; do echo "result${part#part}=$(cat "$part")" >> "$GITHUB_OUTPUT"; done
 
   sign:
     name: Sign the result
     needs: together
-    if: ${{ !cancelled() && needs.together.result == 'success' }}
+    if: ${{ !cancelled() && needs.together.result == 'success' && github.repository == 'EmpirioLabs-AI/verifiable-inference' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       id-token: write # the identity GitHub gives this run, which signs the result
       attestations: write # keeps the signed result
     steps:
+      - name: Put the result into a file
+        env:
+          RESULT0: ${{ needs.together.outputs.result0 }}
+          RESULT1: ${{ needs.together.outputs.result1 }}
+          RESULT2: ${{ needs.together.outputs.result2 }}
+          RESULT3: ${{ needs.together.outputs.result3 }}
+        run: printf %s "$RESULT0$RESULT1$RESULT2$RESULT3" > result.json
       - name: Sign the result
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: daily-check.txt
           subject-digest: sha256:56df998217ddd452cbd2456d1ccc748ab498cfaf6dbbc0184a7ca8c46b68ce59
           predicate-type: https://github.com/EmpirioLabs-AI/verifiable-inference/daily-check/v1
-          predicate: ${{ needs.together.outputs.result }}
+          predicate-path: result.json
 
   result:
     name: What the check found
     needs: [together, sign]
-    if: ${{ !cancelled() && needs.sign.result == 'success' }}
+    if: ${{ !cancelled() && needs.together.result == 'success' && needs.sign.result != 'failure' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -191,9 +276,12 @@ jobs:
       - name: The result
         shell: bash
         env:
-          RESULT: ${{ needs.together.outputs.result }}
+          RESULT0: ${{ needs.together.outputs.result0 }}
+          RESULT1: ${{ needs.together.outputs.result1 }}
+          RESULT2: ${{ needs.together.outputs.result2 }}
+          RESULT3: ${{ needs.together.outputs.result3 }}
         run: |
-          printf %s "$RESULT" > result.json
+          printf %s "$RESULT0$RESULT1$RESULT2$RESULT3" > result.json
           python3 daily_check.py report result.json | tee report.txt
           { echo '```'; cat report.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - name: Every chat and decision model matches its fingerprint
@@ -204,6 +292,9 @@ jobs:
       - name: No mismatch on the new questions
         if: ${{ !cancelled() }}
         run: python3 daily_check.py report result.json --require new-no-mismatch
+      - name: GitHub made every chat fingerprint again
+        if: ${{ !cancelled() }}
+        run: python3 daily_check.py report result.json --require made-again
       - name: Every fingerprint's weights are public
         if: ${{ !cancelled() }}
         run: python3 daily_check.py report result.json --require weights-public
