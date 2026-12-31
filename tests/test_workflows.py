@@ -33,6 +33,17 @@ PROGRAMS = {
 # The one action both workflows sign with. An update of it (Dependabot's too) fails here and so waits for a person: sign
 # a throwaway file with the new version first, and see that `gh attestation verify` and `report` find that signature.
 SIGNS = "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6"
+# How a job gets this repository's code. One lost connection must not end a run: it has signed that it starts, and a start
+# without a result shows in every report from then on.
+GET = """      - name: Get this commit
+        run: |
+          git init -q -b main .
+          for wait in 10 30 60 0; do
+            timeout 60 git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            sleep "$wait"
+          done
+          git checkout -q FETCH_HEAD
+"""
 READS = """
 import json, os, sys
 used = set()
@@ -133,6 +144,11 @@ class Workflows(unittest.TestCase):
             self.assertEqual([name for name, job in jobs.items() if "id-token:" in job], ["due", "sign"])
             self.assertNotIn("run:", jobs["sign"])
             self.assertNotIn("git ", jobs["due"])   # a job that can sign holds none of this repository's code
+
+    def test_every_job_that_needs_the_code_tries_more_than_once_to_get_it(self):
+        for program, jobs in self.jobs.items():
+            for name, job in jobs.items():
+                self.assertEqual((job.count(GET), job.count("git fetch")), (1, 1) if name not in ("due", "sign") else (0, 0))
 
     def test_the_report_names_a_change_of_everything_that_makes_a_result(self):
         for program, workflow in self.texts.items():

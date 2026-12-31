@@ -72,7 +72,10 @@ jobs:
       - name: Get this commit
         run: |
           git init -q -b main .
-          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          for wait in 10 30 60 0; do
+            timeout 60 git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            sleep "$wait"
+          done
           git checkout -q FETCH_HEAD
       - name: Run the test
         id: run
@@ -109,7 +112,10 @@ jobs:
       - name: Get this commit
         run: |
           git init -q -b main .
-          git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA"
+          for wait in 10 30 60 0; do
+            timeout 60 git fetch -q --depth 1 "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" "$GITHUB_SHA" && break
+            sleep "$wait"
+          done
           git checkout -q FETCH_HEAD
       - name: The result
         shell: bash
