@@ -26,7 +26,7 @@ PROGRAMS = {
         ("Every chat and decision model matches its fingerprint", "models-match"),
         ("New questions were asked and their answers worked out", "new-worked-out"),
         ("No mismatch on the new questions", "new-no-mismatch"),
-        ("GitHub made every chat fingerprint again", "made-again"),
+        ("GitHub signed every fingerprint it can make again", "made-again"),
         ("Every fingerprint's weights are public", "weights-public"),
         ("The receipt keys are the ones published here", "keys-same"),
         ("EmpirioLabs' own results are signed and current", "statement-signed")]},

@@ -30,7 +30,7 @@ Two checks that need nothing beyond Python itself (a video check also needs ffmp
 | A model is the public model it's said to be | Its [fingerprint](#fingerprints) | You, at any time. GitHub, every day, for each chat and decision model | GitHub ([the daily check](#the-daily-check)) |
 | An answer you have was written by the public model | Its [public weights](#fingerprints) | You, for text answers of every chat model. GitHub, every day, for new ones | You work it out yourself, from an answer EmpirioLabs signed. GitHub, for the new ones |
 | The weights each fingerprint names are public | The SHA-256 of every weight file on Hugging Face | GitHub, every day | GitHub ([the daily check](#the-daily-check)) |
-| A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub, for every chat model and `whisper-large-v3-turbo` | GitHub, for those ([fingerprints](#fingerprints)) |
+| A fingerprint comes from those weights | Making it again | You, on a computer that can run the model. GitHub, for every chat model and some others | GitHub, for those ([fingerprints](#fingerprints)) |
 | Whether anyone opens a link inside a prompt | The [privacy test](#prompt-privacy) | You, with your own link. GitHub, every day | GitHub |
 | What EmpirioLabs' own checks found | The [signed results](#signed-results) | EmpirioLabs, every day | EmpirioLabs, with a copy in each daily check |
 
@@ -83,7 +83,7 @@ Each file names the public repository, the exact revision and the SHA-256 of the
 
 `muse-glimmer-1-5-30b`, `muse-glimmer-30b` and `qwen4-35b-a3b` begin nearly every answer with the same word. Their questions tell them from the other models, but not from a program that just knows that word. What they write after it does: check an answer of theirs, as below.
 
-**Made again by GitHub.** GitHub makes every chat fingerprint, and the one of `whisper-large-v3-turbo`, again from the public weights on its own servers and signs that it matches the file here. It does this whenever such a file is added or changed. For a chat model it also makes a cheaper copy, with the weights of its layers rounded to 4 bits, or to 3 where 4 are published, and signs only if that copy does not match. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
+**Made again by GitHub.** GitHub makes every chat fingerprint again from the public weights on its own servers and signs that it matches the file here. It does the same for `ace-step-1-5-xl`, `flux-2-klein-4b`, `lightonocr-3-4b`, `moss-image-turbo` and `whisper-large-v3-turbo`, and whenever one of these files is added or changed. For a chat model it also makes a cheaper copy, with the weights of its layers rounded to 4 bits, or to 3 where 4 are published, and signs only if that copy does not match. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
 
 ```bash
 gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifiable-inference \
@@ -92,7 +92,9 @@ gh attestation verify fingerprints/qwen3-5-9b.json --repo EmpirioLabs-AI/verifia
   --deny-self-hosted-runners
 ```
 
-`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, with Python 3.11 or later and after `pip install torch transformers huggingface_hub safetensors` (for `whisper-large-v3-turbo` also `numpy soundfile`). `--fewer-bits` tries the cheaper copy too. It needs 16 GB of memory for any of them, room on the disk for the weights, and no graphics card. The files of the other kinds have a `make` command of their own, named below. Some weights need a Hugging Face account that has accepted their owner's terms.
+`python make_fingerprint.py again --model qwen3-5-9b` does the same on your own computer, with Python 3.11 or later and after `pip install torch transformers huggingface_hub safetensors` (for `whisper-large-v3-turbo` also `numpy soundfile`, for the other four `diffusers pillow torchvision`). `--fewer-bits` tries the cheaper copy too. It needs 16 GB of memory for any of them, room on the disk for the weights, and no graphics card.
+
+GitHub doesn't make the other files again. The weights of `aplomb-1` and `stable-audio-3-medium` need a Hugging Face account that has accepted their owner's terms. The files of `glm-tts`, `minimax-music-3` and `soulx-podcast` were made from the models as we serve them. One clip of `hunyuan-video-1-5`, `moss-video-and-audio` or `svi-2-0-pro` takes hours without a graphics card, and `trellis-2-4b` doesn't run without one.
 
 **Any answer you have.** A fingerprint's questions are public, and a check's requests don't look like everyday ones. So you can also check everyday answers of every chat model, after you got them. Ask what you like, with `"logprobs": true` for the strictest check, and keep both bodies as they were sent and received:
 
@@ -172,7 +174,7 @@ GitHub runs [`daily_check.py`](daily_check.py) on its own servers once a day and
 - every chat and decision model matches its fingerprint, with a valid receipt on every answer and not one token added to a prompt;
 - the chat models match their public weights on new requests too. Each of them gets the same 50 questions and five requests for longer texts, made up as they are sent. When all have answered, a GitHub server for each model works out from its public weights what they answer to the questions and whether they wrote the texts, and holds the probabilities the API gave for two of them against its own. It isn't told what the live model answered to the questions;
 - no model's answers to the new questions fit the public weights of another chat model;
-- GitHub has made every chat fingerprint, and the one of `whisper-large-v3-turbo`, [again](#fingerprints) and signed that it matches;
+- GitHub has made every fingerprint it can [again](#fingerprints) and signed that it matches;
 - Hugging Face holds the weight files of every fingerprint with the same SHA-256, and the parts some models take from other repositories, and the API names the same repository and revision for the model;
 - the receipt keys the API publishes are the ones in this repository;
 - EmpirioLabs' [own results](#signed-results) are signed and current. Each daily result keeps a full copy of them.

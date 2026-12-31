@@ -378,14 +378,19 @@ def load_model(weights, dtype="float32", device="cpu"):
     return model, AutoProcessor.from_pretrained(weights)
 
 
+def inputs_of(processor, image):
+    """What the model reads for one page in grounding mode, thinking off."""
+    conversation = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": PROMPT}]}]
+    return processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=True, return_dict=True,
+                                         return_tensors="pt", enable_thinking=False)
+
+
 def recognize(model, processor, image, max_new_tokens=4096, temperature=0.0, seed=0):
     """(the model's text, prompt tokens, generated tokens) for one page in grounding mode, thinking off: greedy at
     temperature 0, else sampled at that temperature from torch's generator seeded with `seed` (no top-k, no top-p)."""
     import torch
 
-    conversation = [{"role": "user", "content": [{"type": "image", "image": image}, {"type": "text", "text": PROMPT}]}]
-    inputs = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=True, return_dict=True,
-                                           return_tensors="pt", enable_thinking=False).to(model.device)
+    inputs = inputs_of(processor, image).to(model.device)
     options = {"max_new_tokens": max_new_tokens, "do_sample": False}
     if temperature > 0:
         torch.manual_seed(seed)

@@ -27,7 +27,7 @@ jobs:
       - name: The README lists every fingerprint
         run: python scripts/readme_table.py --check
       - name: Every script compiles on the oldest supported Python
-        run: python3.9 -m py_compile check_model.py check_receipt.py check_transcription.py check_decision.py check_image.py check_ocr.py check_audio.py check_video.py check_mesh.py signed_runs.py privacy_test.py daily_check.py make_fingerprint.py check_answer.py public_weights.py scripts/readme_table.py scripts/document_pages.py
+        run: python3.9 -m py_compile check_model.py check_receipt.py check_transcription.py check_decision.py check_image.py check_ocr.py check_audio.py check_video.py check_mesh.py signed_runs.py privacy_test.py daily_check.py make_fingerprint.py check_answer.py public_weights.py public_media.py scripts/readme_table.py scripts/document_pages.py
 
   # The code that runs public weights, on small models with random ones.
   weights:
@@ -40,6 +40,6 @@ jobs:
         run: |
           python3 -m venv "$RUNNER_TEMP/packages"
           "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
-            --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt
+            --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt -r scripts/made-again-packages-media.txt
       - name: Small models with random weights
-        run: '"$RUNNER_TEMP/packages/bin/python" -m unittest discover -s tests -p "test_public_weights.py"'
+        run: '"$RUNNER_TEMP/packages/bin/python" -m unittest discover -s tests -p "test_public_*.py"'

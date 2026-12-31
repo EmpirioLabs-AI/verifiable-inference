@@ -2,8 +2,8 @@
 
 EmpirioLabs makes each fingerprint once, from the public checkpoint the model's catalog entry names, and nobody who
 checks a model needs to run this. It is here so that anyone can make a fingerprint again and compare it with ours.
-This script makes a chat model's fingerprint; `check_transcription.py make` and `check_decision.py make` make the
-transcription and decision kinds.
+This script makes a chat model's fingerprint for the first time, `check_transcription.py make`, `check_image.py make` and so on
+that of the other kinds. It makes most of them again, whatever their kind.
 
     pip install torch transformers huggingface_hub safetensors          (Python 3.11 or later)
     python make_fingerprint.py again --model qwen3-5-9b
@@ -13,11 +13,12 @@ transcription and decision kinds.
     python make_fingerprint.py new --model qwen3-5-9b --out new.json
     python check_model.py --model qwen3-5-9b --fingerprint new.json
 
-`again` makes a published fingerprint again from the weights it names and says whether the two are the same: every chat
-one, and the transcription ones (which also need numpy and soundfile). It downloads the weights, checks their SHA-256 and
-computes in float32 on the CPU. The weights stay on disk as they are published and each is read when its turn comes
-(public_weights.py), so 16 GB of memory are enough for every model. With `--fewer-bits` it then rounds a copy of a chat
-model's weights to 4 bits, or to 3 where 4 are published, and says whether the fingerprint's limits keep that copy out.
+`again` makes a published fingerprint again from the weights it names and says whether the two are the same: every chat one,
+transcription (which also needs numpy and soundfile), pictures, documents, and music in the format of diffusers (these need
+diffusers, pillow and torchvision). `list` names them. It downloads the weights, checks their SHA-256 and computes in float32 on
+the CPU. The weights stay on disk as they are published and each is read when its turn comes (public_weights.py,
+public_media.py), so 16 GB of memory are enough for every model. With `--fewer-bits` it then rounds a copy of a chat model's
+weights to 4 bits, or to 3 where 4 are published, and says whether the fingerprint's limits keep that copy out.
 .github/workflows/made-again.yml runs both on GitHub's servers and signs what came out right (README.md, "Fingerprints").
 
 `new` makes a chat fingerprint from the same weights in the same way, with 50 questions it makes up as it runs, or with
@@ -93,32 +94,37 @@ def mirror_of(text, weights):
     return {"repo": repo, "revision": revision}
 
 
-def sha256_of_weights(folder):
-    """{file: SHA-256} of every weight file in a folder."""
+def sha256_of(folder, ending=".safetensors"):
+    """{file: SHA-256} of every weight file in a folder, or of those with another ending."""
     files = {}
-    for name in sorted(os.listdir(folder)):
-        if name.endswith(".safetensors"):
-            digest = hashlib.sha256()
-            with open(os.path.join(folder, name), "rb") as handle:
-                for chunk in iter(lambda: handle.read(1 << 24), b""):
-                    digest.update(chunk)
-            files[name] = digest.hexdigest()
-    return files
+    for where, _, names in os.walk(folder):
+        for name in names:
+            if name.endswith(ending):
+                digest, path = hashlib.sha256(), os.path.join(where, name)
+                with open(path, "rb") as handle:
+                    for chunk in iter(lambda: handle.read(1 << 24), b""):
+                        digest.update(chunk)
+                files[os.path.relpath(path, folder).replace(os.sep, "/")] = digest.hexdigest()
+    return dict(sorted(files.items()))
 
 
 def downloaded(ours, weights=True):
     """A folder with the public weights a fingerprint names, or with nothing but what is beside them: from the repository it
-    credits, or from the mirror when that one does not give them. Hugging Face turns away a server that asks too often, so
-    both are asked again for a quarter of an hour. Wherever the files come from, weights_of compares their SHA-256."""
+    credits, or from the mirror when that one does not give them. Wherever they come from, weights_of compares their SHA-256."""
+    named = list(ours.get("weight_files_sha256", ["*.safetensors"])) + list(ours.get("code_sha256", ()))
+    return fetched([(ours["weights"], ours["revision"])] + (
+        [(ours["mirror"]["repo"], ours["mirror"]["revision"])] if "mirror" in ours else []), ["*.json", "*.jinja", "*.txt"] + named * weights)
+
+
+def fetched(places, names):
+    """A folder with the files of these names, from the first of some repositories that gives them, each at its revision. Hugging
+    Face turns away a server that asks too often, so all are asked again for a quarter of an hour."""
     from huggingface_hub import snapshot_download
 
-    places = [(ours["weights"], ours["revision"])] + (
-        [(ours["mirror"]["repo"], ours["mirror"]["revision"])] if "mirror" in ours else [])
     for wait in WAITS + (None,):
         for place in places[:]:
             try:
-                return snapshot_download(place[0], revision=place[1],
-                                         allow_patterns=["*.json", "*.jinja", "*.txt"] + ["*.safetensors"] * weights)
+                return snapshot_download(place[0], revision=place[1], allow_patterns=names)
             except Exception as error:
                 failed = error
                 print("%s at %s: %s" % (place + (type(error).__name__,)), flush=True)
@@ -130,12 +136,24 @@ def downloaded(ours, weights=True):
 
 
 def weights_of(ours):
-    """The same folder, once its weight files are compared with the fingerprint by their SHA-256."""
+    """The same folder, once its weight files, and the code that comes with some, are compared with the fingerprint by their
+    SHA-256."""
     folder = downloaded(ours)
-    if sha256_of_weights(folder) != ours["weight_files_sha256"]:
+    if sha256_of(folder) != ours["weight_files_sha256"] or sha256_of(folder, ".py") != ours.get("code_sha256", {}):
         raise SystemExit("%s at %s does not hold the weight files the fingerprint names" % (ours["weights"], ours["revision"]))
     print("weights: %s at %s, the files the fingerprint names" % (ours["weights"], ours["revision"]), flush=True)
     return folder
+
+
+def adapters_of(ours):
+    """The adapters that a fingerprint adds to its weights, [(file, scale), ...], each compared with it by its SHA-256."""
+    found = []
+    for one in ours.get("adapters", ()):
+        folder = fetched([(one["weights"], one["revision"])], [one["file"]])
+        if sha256_of(folder, one["file"]) != {one["file"]: one["sha256"]}:
+            raise SystemExit("%s at %s does not hold the adapter the fingerprint names" % (one["weights"], one["revision"]))
+        found.append((os.path.join(folder, one["file"]), one["scale"]))
+    return found
 
 
 def first_tokens(folder, ours, questions, day, fewer_bits=False):
@@ -172,7 +190,7 @@ def make(args):
     source = {"weights": mirror["repo"], "revision": mirror["revision"]} if mirror else ours
     folder, started, made_at = args.weights if os.path.isdir(args.weights) else downloaded(source), time.time(), now()
     rows = first_tokens(folder, ours, questions, made_at[:10])
-    fingerprint = dict(ours, weight_files_sha256=sha256_of_weights(folder), made_with=MADE_WITH, made_at=made_at, limits=dict(
+    fingerprint = dict(ours, weight_files_sha256=sha256_of(folder), made_with=MADE_WITH, made_at=made_at, limits=dict(
         {"average_gap": args.limit_gap, "first_token": args.limit_first},
         **({} if args.tail_gap is None else {"tail_gap": args.tail_gap})),
         rows=rows)
@@ -215,6 +233,12 @@ def scored(ours, rows, limits):
     return check_model.score(ours["rows"], [(row["top"], row["prompt_tokens"]) for row in rows], limits)
 
 
+def made_here(ours):
+    """Whether `again` can make a fingerprint: from public weights that anybody may download, by code that runs without a card."""
+    return ours["kind"] in ("chat-first-token", "transcription", "image", "ocr") or (
+        ours["kind"] == "audio" and any(name.startswith("transformer/") for name in ours["weight_files_sha256"]))
+
+
 def again(args):
     """Make the published fingerprint of --model again from the public weights it names. 0 when the two match."""
     import check_model
@@ -222,7 +246,7 @@ def again(args):
 
     ours = published(args.model)
     kind = ours["kind"]
-    if kind not in ("chat-first-token", check_transcription.KIND):
+    if not made_here(ours):
         raise SystemExit("%s is a fingerprint of kind %s: README.md says how to make one again" % (args.model, kind))
 
     import torch
@@ -235,6 +259,10 @@ def again(args):
         verdict = scored(ours, first_tokens(folder, ours, questions, day), AGAIN)
         said = "the same most likely first token on %d of %d questions (needs %d), average gap %.4f (limit %.2f)" % (
             verdict["same_first"], verdict["questions"], verdict["needs"], verdict["average_gap"], verdict["limit"])
+    elif kind != check_transcription.KIND:
+        import public_media
+
+        verdict, said = public_media.again(folder, ours, adapters_of(ours))
     else:
         clips = [os.path.join(check_model.FINGERPRINTS, clip["file"]) for clip in ours["clips"]]
         if [check_transcription.sha256_of(clip) for clip in clips] != [clip["sha256"] for clip in ours["clips"]]:
@@ -300,10 +328,9 @@ def new(args):
 def made_again_here():
     """The models whose fingerprints `again` can make."""
     import check_model
-    import check_transcription
 
     return [name[:-len(".json")] for name in sorted(os.listdir(check_model.FINGERPRINTS)) if name.endswith(".json") and
-            check_model.load_fingerprint(os.path.join(check_model.FINGERPRINTS, name))["kind"] in ("chat-first-token", check_transcription.KIND)]
+            made_here(check_model.load_fingerprint(os.path.join(check_model.FINGERPRINTS, name)))]
 
 
 def listed(args):

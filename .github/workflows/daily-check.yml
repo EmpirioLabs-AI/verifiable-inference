@@ -292,7 +292,7 @@ jobs:
       - name: No mismatch on the new questions
         if: ${{ !cancelled() }}
         run: python3 daily_check.py report result.json --require new-no-mismatch
-      - name: GitHub made every chat fingerprint again
+      - name: GitHub signed every fingerprint it can make again
         if: ${{ !cancelled() }}
         run: python3 daily_check.py report result.json --require made-again
       - name: Every fingerprint's weights are public

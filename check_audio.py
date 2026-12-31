@@ -519,16 +519,17 @@ class AceStep:
     """diffusers' AceStepPipeline (the ACE-Step checkpoints in diffusers format). A text-to-music request draws its
     noise once, the starting latents, which are passed in: float32 numbers from the seed's CPU generator in the
     shape the pipeline draws, ceil(duration * latents per second) frames of the transformer's acoustic width. The
-    Euler flow-matching steps and the decoder draw nothing. The output is peak-normalized by the pipeline itself."""
+    Euler flow-matching steps and the decoder draw nothing. The output is peak-normalized by the pipeline itself.
+    `parts` stand in for parts of the pipeline."""
 
     endpoint = "/v1/audio/generations"
 
-    def __init__(self, weights, dtype, device):
+    def __init__(self, weights, dtype, device, **parts):
         import torch
         from diffusers import AceStepPipeline
 
         torch_dtype = {"float32": torch.float32, "bfloat16": torch.bfloat16, "float16": torch.float16}[dtype]
-        self.pipe = AceStepPipeline.from_pretrained(weights, torch_dtype=torch_dtype).to(device)
+        self.pipe = AceStepPipeline.from_pretrained(weights, torch_dtype=torch_dtype, **parts).to(device)
         self.pipe.vae.enable_tiling()
         self.pipe.set_progress_bar_config(disable=True)
 

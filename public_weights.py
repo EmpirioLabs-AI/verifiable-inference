@@ -37,7 +37,7 @@ from torch.nn import functional
 PART = 1 << 26        # how many numbers of one weight are in memory at a time
 TOGETHER = 10000      # how many tokens run through the weights together
 AT_ONCE = 512         # for how many places the log-probabilities of all tokens are in memory at a time
-NOT_TEXT = ("visual", "vision", "audio")   # the parts of a model that read pictures and sound, which are never used here
+NOT_TEXT = ("visual", "vision", "audio")   # the parts of a chat model that read pictures and sound, which are never used here
 
 # The 16 numbers of a 4-bit float, and the two that each byte holds, the lower half first.
 FOUR_BITS = torch.tensor([0, 0.5, 1, 1.5, 2, 3, 4, 6, 0, -0.5, -1, -1.5, -2, -3, -4, -6])
@@ -192,14 +192,14 @@ def experts(stored, layer, act, count, x, chosen, shares):
     return total
 
 
-def load(folder, fewer_bits=False):
+def load(folder, fewer_bits=False, unused=NOT_TEXT):
     """The model in a folder, which reads its weights as it needs them, or the copy of it that `Stored` describes."""
     config = transformers.AutoConfig.from_pretrained(folder)
     with torch.device("meta"):
         model = getattr(transformers, config.architectures[0])(config).eval()
     stored, same = Stored(folder, fewer_bits), model._tied_weights_keys
     for name, layer in model.named_modules():
-        if any(part in name for part in NOT_TEXT):
+        if any(part in name for part in unused):
             continue
         for key, value in layer.named_buffers(recurse=False):
             layer._buffers[key] = torch.empty_like(value, device="cpu")

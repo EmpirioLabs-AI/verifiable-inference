@@ -24,7 +24,7 @@ FIELDS = {
     "chat-first-token": COMMON | {"system", "rows", "chat", "request"},
     "transcription": COMMON | {"request", "clips"},
     "decision": COMMON | {"requests"},
-    "image": COMMON | {"request", "settings", "adapters", "probes"},
+    "image": COMMON | {"code_sha256", "request", "settings", "adapters", "probes"},
     "ocr": COMMON | {"request", "pages"},
     "audio": COMMON | {"endpoint", "request", "probes"},
     "video": COMMON | {"request", "settings", "components", "probes"},
@@ -110,6 +110,9 @@ class Fingerprints(unittest.TestCase):
             self.assertTrue(data["weight_files_sha256"], name)
             for file_name, digest in data["weight_files_sha256"].items():
                 self.assertTrue(file_name.endswith(WEIGHT_SUFFIXES), (name, file_name))
+                self.assertRegex(digest, HEX64)
+            for file_name, digest in data.get("code_sha256", {}).items():   # code that comes with the weights
+                self.assertRegex(file_name, r"^(?:[a-z_]+/)?[a-z_]+\.py$", name)
                 self.assertRegex(digest, HEX64)
 
     def test_a_mirror_names_a_public_copy_under_empiriolabsai_at_an_exact_revision(self):

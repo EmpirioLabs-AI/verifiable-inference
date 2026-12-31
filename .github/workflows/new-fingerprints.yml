@@ -1,7 +1,7 @@
 name: New fingerprints
-# When a chat or transcription fingerprint is added or changed, GitHub makes it
-# again from the public weights and signs that it matches (made-again.yml), so
-# no model is left out.
+# When a fingerprint is added or changed that GitHub can make again (those that
+# make_fingerprint.py list names), it does so from the public weights and signs
+# that it matches (made-again.yml), so no model is left out.
 on:
   push:
     branches: [main]

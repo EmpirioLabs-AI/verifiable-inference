@@ -49,18 +49,21 @@ class Refused(Exception):
 
 class Made(unittest.TestCase):
     """The commands with stand-ins for the packages: what the weights answer is given by each test."""
-    PLAIN, WHOLE = ["*.json", "*.jinja", "*.txt"], ["*.json", "*.jinja", "*.txt", "*.safetensors"]
+    PLAIN, WHOLE = ["*.json", "*.jinja", "*.txt"], ["*.json", "*.jinja", "*.txt", "model.safetensors"]
 
-    def run_it(self, ours, answers=(), files=None, command="again", questions=None, gone=types.MappingProxyType({}), copy=(), **options):
-        """(the exit status or what it stopped with, what it printed, the file it wrote or None, what it downloaded)"""
+    def run_it(self, ours, answers=(), files=None, command="again", questions=None, gone=types.MappingProxyType({}), copy=(), added=None, **options):
+        """(the exit status or what it stopped with, what it printed, the file it wrote or None, what it downloaded). `added` is what
+        the repository of an adapter holds."""
         asked, printed = [], io.StringIO()
         with tempfile.TemporaryDirectory() as folder:
             fingerprints, weights = os.path.join(folder, "fingerprints"), os.path.join(folder, "weights")
             os.makedirs(fingerprints)
             os.makedirs(weights)
-            for name, content in (files or {"model.safetensors": b"weights"}).items():
-                with open(os.path.join(weights, name), "wb") as handle:
-                    handle.write(content)
+            for where, held in ((weights, files or {"model.safetensors": b"weights"}), (os.path.join(folder, "added"), added or {})):
+                for name, content in held.items():
+                    os.makedirs(os.path.dirname(os.path.join(where, name)), exist_ok=True)
+                    with open(os.path.join(where, name), "wb") as handle:
+                        handle.write(content)
             with open(os.path.join(fingerprints, ours["model"] + ".json"), "w", encoding="utf-8") as handle:
                 json.dump(ours, handle)
             for clip in ours.get("clips", []):
@@ -74,17 +77,23 @@ class Made(unittest.TestCase):
                 status, times = gone.get(repository, (None, 0))
                 if sum(one[0] == repository for one in asked) <= times:
                     raise Refused("sk-secret", status)
-                return weights
+                return weights if repository in (ours["weights"], ours.get("mirror", {}).get("repo")) else os.path.join(folder, "added")
+
+            def media(where, asked_for, adapters):
+                self.assertEqual((where, asked_for), (weights, ours))
+                self.media.append([(os.path.relpath(path, folder).replace(os.sep, "/"), scale) for path, scale in adapters])
+                return answers
 
             packages = {"torch": types.SimpleNamespace(__version__="2"), "transformers": types.SimpleNamespace(__version__="5"),
                         "huggingface_hub": types.SimpleNamespace(snapshot_download=download),
-                        "public_weights": types.SimpleNamespace(Stored=lambda where, fewer_bits: types.SimpleNamespace(bits=4))}
+                        "public_weights": types.SimpleNamespace(Stored=lambda where, fewer_bits: types.SimpleNamespace(bits=4)),
+                        "public_media": types.SimpleNamespace(again=media)}
             result, own = os.path.join(folder, "result.json"), ""
             if questions is not None:
                 own = os.path.join(folder, "questions.json")
                 with open(own, "w", encoding="utf-8") as handle:
                     json.dump(questions, handle)
-            self.days, self.waited = [], []
+            self.days, self.waited, self.media = [], [], []
 
             def first_tokens(where, ours, questions, day, fewer_bits=False):
                 self.assertEqual((where, set(ours["chat"]) >= {"reasoning", "text"}), (weights, True))
@@ -160,6 +169,22 @@ class Made(unittest.TestCase):
             self.assertIn("does not hold the weight files the fingerprint names", status)
             self.assertIsNone(result)
 
+    def test_a_picture_model_is_made_again_with_its_own_code_and_adapter_and_nothing_else(self):
+        files = {"transformer/a.safetensors": b"weights", "vae/b.safetensors": b"more", "pipeline_own.py": b"code"}
+        sums = dict((name, hashlib.sha256(content).hexdigest()) for name, content in files.items())
+        ours = dict(published("moss-image-turbo"), weight_files_sha256=dict(list(sums.items())[:2]), code_sha256={"pipeline_own.py": sums["pipeline_own.py"]})
+        adapter = ours["adapters"][0] = dict(ours["adapters"][0], sha256=hashlib.sha256(b"adapter").hexdigest(), scale=0.5)
+        added = {adapter["file"]: b"adapter"}
+        for result, status in (("matches", 0), ("DOES NOT MATCH", 1)):
+            got, printed, wrote, asked = self.run_it(ours, ({"result": result}, "8 of 8 pictures"), files, added=added, fewer_bits=True)
+            self.assertEqual((got, wrote["matches"], wrote["compared"], self.media), (status, not status, "8 of 8 pictures", [[("added/" + adapter["file"], 0.5)]]))
+            self.assertIn("moss-image-turbo, made again in 0 s: %s, 8 of 8 pictures\n" % result, printed)
+            self.assertEqual(asked, [(ours["weights"], ours["revision"], self.PLAIN + list(sums)), (adapter["weights"], adapter["revision"], [adapter["file"]])])
+        for other, brought, said in ((dict(files, **{"pipeline_own.py": b"other"}), added, "the weight files"), (dict(files, **{"more.py": b""}), added, "the weight files"),
+                                     (dict(files, **{"vae/b.safetensors": b"other"}), added, "the weight files"), (files, {adapter["file"]: b"other"}, "the adapter")):
+            got, _, wrote, _ = self.run_it(ours, ({"result": "matches"}, ""), other, added=brought)
+            self.assertEqual(("does not hold %s the fingerprint names" % said in got, wrote, self.media), (True, None, []))
+
     def test_a_clip_that_is_not_the_published_one_is_refused(self):
         ours = self.ours(SPEECH)
         ours["clips"][3] = dict(ours["clips"][3], sha256="0" * 64)
@@ -204,7 +229,8 @@ class Made(unittest.TestCase):
         self.assertEqual(asked, [((ours["weights"],), {"revision": ours["revision"], "allow_patterns": self.PLAIN})])
 
     def test_a_kind_it_cannot_make_is_refused_before_a_download(self):
-        for ours, command, said in ((dict(self.ours(CHAT), kind="image"), "again", "is a fingerprint of kind image"),
+        for ours, command, said in ((published("svi-2-0-pro"), "again", "is a fingerprint of kind video"),
+                                    (published("glm-tts"), "again", "is a fingerprint of kind audio"),
                                     (self.ours(SPEECH), "new", "only a chat model is asked other questions")):
             status, _, result, asked = self.run_it(ours, [], command=command)
             self.assertIn(said, status)
@@ -217,7 +243,7 @@ class Made(unittest.TestCase):
         first = dict(weights=ours["weights"], revision=ours["revision"], name="", mirror="%(repo)s@%(revision)s" % ours["mirror"], chat=CHAT,
                      limit_gap=limits["average_gap"], limit_first=limits["first_token"], tail_gap=limits["tail_gap"])
         _, _, made, asked = self.run_it(ours, ours["rows"], command="make", **first)
-        self.assertEqual(asked, [(ours["mirror"]["repo"], ours["mirror"]["revision"], self.WHOLE)], "from the copy it is told to take")
+        self.assertEqual(asked, [(ours["mirror"]["repo"], ours["mirror"]["revision"], self.PLAIN + ["*.safetensors"])], "from the copy it is told to take")
         self.assertEqual({k: v for k, v in made.items() if k not in ("made_at", "made_with")},
                          {k: v for k, v in dict(ours, limits=limits).items() if k not in ("made_at", "made_with")})
         self.assertEqual((made["made_with"], self.days), (make_fingerprint.MADE_WITH, [made["made_at"][:10]]))
@@ -227,7 +253,7 @@ class Made(unittest.TestCase):
             first, mirror="", limit_gap=0.3, limit_first=0.9, tail_gap=0.7))
         self.assertEqual((made["limits"], [row["question"] for row in made["rows"]], "mirror" in made),
                          ({"average_gap": 0.3, "first_token": 0.9, "tail_gap": 0.7}, ["Mine?"], False))
-        self.assertEqual(self.run_it(ours, command="make", **dict(first, mirror=""))[3], [(ours["weights"], ours["revision"], self.WHOLE)])
+        self.assertEqual(self.run_it(ours, command="make", **dict(first, mirror=""))[3], [(ours["weights"], ours["revision"], self.PLAIN + ["*.safetensors"])])
         for mirror, name in (("someone/else@" + "a" * 40, ""), ("empiriolabsai/x", ""), (ours["weights"] + "@" + "a" * 40, ""),
                              ("empiriolabsai/x@" + "a" * 40, "empiriolabsai/x")):   # the weights themselves are no copy of them
             status, _, made, asked = self.run_it(ours, command="make", **dict(first, mirror=mirror, name=name))
@@ -285,12 +311,6 @@ class MadeAgain(unittest.TestCase):
   --deny-self-hosted-runners
 """, part)
         self.assertIn("`python make_fingerprint.py again --model qwen3-5-9b`", part)
-        # It is said of every chat fingerprint and of this one, and `list`, which GitHub goes by, gives the same.
-        self.assertIn("GitHub makes every chat fingerprint, and the one of `%s`, again" % SPEECH, part)
-        printed = io.StringIO()
-        with contextlib.redirect_stdout(printed):
-            make_fingerprint.main(["list"])
-        self.assertEqual(json.loads(printed.getvalue()), sorted(CHATS + [SPEECH]))
 
     def test_the_readme_says_what_the_check_of_any_answer_needs(self):
         part = self.part("Any answer you have")
@@ -330,26 +350,46 @@ class MadeAgain(unittest.TestCase):
         outside = dict((name, value) for name, value in os.environ.items() if not name.startswith("GIT_"))   # a git hook sets these
         with mock.patch.dict(os.environ, outside, clear=True), tempfile.TemporaryDirectory() as folder:
             git("init", "-q")
-            for name, kind in (("a", "chat-first-token"), ("b", "chat-first-token"), ("c", "transcription"), ("d", "image")):
+            for name, kind in (("a", "chat-first-token"), ("b", "chat-first-token"), ("c", "transcription"), ("d", "video")):
                 write(name, kind, 1)
             git("add", ".")
             git("commit", "-q", "-m", "one")
             first = git("rev-parse", "HEAD")
             self.assertEqual((listed(), listed("--changed-since", first)), (["a", "b", "c"], []))
             write("b", "chat-first-token", 2)
-            write("d", "image", 2)
+            write("d", "video", 2)
             write("e", "chat-first-token", 1)
             git("add", ".")
             git("commit", "-q", "-m", "two")
             self.assertEqual((listed("--changed-since", first), listed("--changed-since", "HEAD")), (["b", "e"], []))
             self.assertEqual(listed("--changed-since", "0" * 40), ["a", "b", "c", "e"], "every one where nothing is known of that commit")
 
+    def test_github_makes_every_fingerprint_again_but_these(self):
+        """A new one is made again by itself. One that cannot be is added here with the reason, and to the README."""
+        terms, served, hours = "terms to accept before a download", "made from the model as served", "hours for a clip without a graphics card"
+        left_out = {"aplomb-1": terms, "stable-audio-3-medium": terms, "glm-tts": served, "minimax-music-3": served, "soulx-podcast": served,
+                    "hunyuan-video-1-5": hours, "moss-video-and-audio": hours, "svi-2-0-pro": hours, "trellis-2-4b": "nothing without a graphics card"}
+        every = {name[:-len(".json")] for name in os.listdir(os.path.join(ROOT, "fingerprints")) if name.endswith(".json")}
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            make_fingerprint.main(["list"])
+        again = json.loads(printed.getvalue())
+        self.assertEqual((again, every - set(again)), (sorted(again), set(left_out)))
+        done, rest = self.part("Made again by GitHub").split("GitHub doesn't make the other files again.")
+        for model in every - set(CHATS):
+            self.assertEqual(("`%s`" % model in done, "`%s`" % model in rest), (model in again, model in left_out), model)
+        self.assertEqual({model for model in every if published(model).get("made_with") == "the model as served"},
+                         {model for model, why in left_out.items() if why == served})
+
     def test_every_package_is_one_version_held_to_its_hash(self):
-        lines = text_of("scripts", "made-again-packages.txt").splitlines()
-        packages = [line for line in lines if not line.startswith("#")]
-        self.assertTrue(packages)
-        for line in packages:
-            self.assertRegex(line, r"^[a-z0-9-]+==[0-9][0-9a-z.+]* --hash=sha256:[0-9a-f]{64}$")
+        found = []
+        for name in ("made-again-packages.txt", "made-again-packages-media.txt"):
+            packages = [line for line in text_of("scripts", name).splitlines() if not line.startswith("#")]
+            self.assertTrue(packages)
+            for line in packages:
+                self.assertRegex(line, r"^[a-z0-9-]+==[0-9][0-9a-z.+]* --hash=sha256:[0-9a-f]{64}$")
+            found += [line.split("==")[0] for line in packages]
+        self.assertEqual(len(found), len(set(found)), "a package is in one of the two lists")
 
 
 @unittest.skipUnless(os.path.isdir(os.path.join(ROOT, ".github")), "a copy without the workflows")
@@ -370,7 +410,15 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("permissions:", jobs["make"])
         self.assertNotIn("uses:", jobs["make"])
         self.assertEqual(re.findall(r" if: (.+)", jobs["make"]), ["github.ref == 'refs/heads/main'"])
-        self.assertIn("--no-deps --only-binary :all: --require-hashes", jobs["make"])
+        self.assertEqual(jobs["make"].count("pip\" install"), jobs["make"].count("--no-deps --only-binary :all: --require-hashes"))
+        self.assertIn("""
+        run: |
+          case "$(jq -r .kind "fingerprints/$MODEL.json")" in
+            image | audio | ocr)
+              "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \\
+                --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages-media.txt ;;
+          esac
+""", jobs["make"])
         self.assertIn('make_fingerprint.py again --model "$MODEL" --fewer-bits --result result.json\n', jobs["make"])
         self.assertNotIn("continue-on-error", workflow)
         self.assertNotIn("run:", jobs["sign"])
@@ -421,7 +469,7 @@ class Workflows(unittest.TestCase):
         for word in ("secrets.", "permissions:", "uses:", "environment:", "continue-on-error"):
             self.assertNotIn(word, jobs["new"])
         self.assertEqual(set(re.findall(r"needs\.([\w.]+)", jobs["new"])), {"parts.outputs.parts"})
-        install = again[again.index("      - name: Install the packages\n"):again.index("      - name: Make the")]
+        install = again[again.index("      - name: Install the packages\n"):again.index("      - name: Install what pictures")]
         self.assertIn(install, jobs["new"])
         self.assertIn("""
         env:

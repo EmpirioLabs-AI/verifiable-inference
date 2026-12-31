@@ -21,7 +21,8 @@ What a run checks
                 any of them, for any day.
                 Two of the texts are asked for at temperature 0 and with the probability of every token. Some models begin
                 every answer with the same word, which anybody can guess. These numbers nobody can.
-    Made again  GitHub has made every chat fingerprint again from the public weights, and signed that it matches.
+    Made again  GitHub has made every fingerprint again that it can, from the public weights, and signed that it matches
+                (`make_fingerprint.py list` names them, every chat model's among them).
     Weights     Every Native Inference model the API lists has a fingerprint here, and the API names the same weights.
                 Hugging Face holds the very files each fingerprint names, by their SHA-256, at the revision it names,
                 and the parts from other repositories that some models add (an encoder, an adapter).

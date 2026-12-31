@@ -1,9 +1,10 @@
 name: Fingerprint made again
 # Makes one model's fingerprint again from its public weights, on GitHub's
-# servers. When it matches the file published here, and a copy of the weights in
-# fewer bits does not, GitHub signs that for the file as an artifact
-# attestation: it names this workflow and the commit that ran, and holds how
-# close the two are. README.md, "Fingerprints", has the command that checks it.
+# servers. When it matches the file published here, and for a chat model a copy
+# of the weights in fewer bits does not, GitHub signs that for the file as an
+# artifact attestation: it names this workflow and the commit that ran, and
+# holds how close the two are. README.md, "Fingerprints", has the command that
+# checks it.
 #
 # new-fingerprints.yml runs it for each file that is added or changed. It can be
 # started by hand too, also in a fork, where nothing is signed.
@@ -16,7 +17,7 @@ on:
   workflow_dispatch:
     inputs:
       model:
-        description: The model ID, a chat model's or whisper-large-v3-turbo
+        description: The model ID, one that make_fingerprint.py list names
         required: true
         type: string
 
@@ -24,7 +25,7 @@ permissions: {}
 
 jobs:
   # Holds no secret and cannot sign: it runs packages from other projects, each
-  # held to the SHA-256 in scripts/made-again-packages.txt.
+  # held to the SHA-256 in scripts/made-again-packages.txt, or -media.txt.
   make:
     name: Make the fingerprint again
     if: github.ref == 'refs/heads/main'
@@ -47,6 +48,15 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/packages"
           "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
             --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages.txt
+      - name: Install what pictures, music and documents need besides
+        env:
+          MODEL: ${{ inputs.model }}
+        run: |
+          case "$(jq -r .kind "fingerprints/$MODEL.json")" in
+            image | audio | ocr)
+              "$RUNNER_TEMP/packages/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+                --extra-index-url https://download.pytorch.org/whl/cpu -r scripts/made-again-packages-media.txt ;;
+          esac
       - name: Make the fingerprint again and compare
         id: make
         env:

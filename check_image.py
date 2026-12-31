@@ -320,11 +320,12 @@ def sha256_of(path):
     return digest.hexdigest()
 
 
-def _weight_files(folder):
+def _weight_files(folder, ending=".safetensors"):
+    """{file: SHA-256} of every weight file in a folder, or of those with another ending."""
     found = {}
     for root, _dirs, files in os.walk(folder):
         for name in files:
-            if name.endswith(".safetensors"):
+            if name.endswith(ending):
                 path = os.path.join(root, name)
                 found[os.path.relpath(path, folder).replace(os.sep, "/")] = sha256_of(path)
     return dict(sorted(found.items()))
@@ -363,6 +364,9 @@ def make(args):
                    "limits": {"image_distance": args.image_distance, "typical_distance": args.typical_distance,
                               "close": args.close},
                    "probes": rows}
+    code = _weight_files(args.weights, ".py")
+    if code:   # the pipeline of a checkpoint that ships its own
+        fingerprint["code_sha256"] = code
     if settings:
         fingerprint["settings"] = settings
     if adapters:
