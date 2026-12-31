@@ -124,18 +124,25 @@ def one_layer_at_a_time(model):
             layer.register_forward_hook(restore)
 
 
-def top_tokens(model, tokenizer, question, device="cpu"):
-    """A fingerprint's row for one question: its length in tokens and the most likely first tokens of the answer."""
-    import torch
-
+def prompt_of(tokenizer, question):
+    """The tokens a model reads when it is asked one of a fingerprint's questions."""
     messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": question}]
     prompt = tokenizer.apply_chat_template(messages, add_generation_prompt=True, tokenize=False, enable_thinking=False)
-    ids = tokenizer.encode(prompt, add_special_tokens=False)
+    return tokenizer.encode(prompt, add_special_tokens=False)
+
+
+def top_tokens(model, tokenizer, questions, device="cpu"):
+    """A fingerprint's rows for questions that are equally long in tokens: that length, and the most likely first tokens
+    of each answer."""
+    import torch
+
+    prompts = [prompt_of(tokenizer, question) for question in questions]
     with torch.inference_mode():
-        logits = model(input_ids=torch.tensor([ids], device=device)).logits[0, -1].float().cpu()
+        logits = model(input_ids=torch.tensor(prompts, device=device), logits_to_keep=1).logits[:, -1].float().cpu()
     best = torch.topk(torch.log_softmax(logits, dim=-1), TOP)
-    return {"question": question, "prompt_tokens": len(ids),
-            "top": [[tokenizer.decode([int(i)]), round(float(v), 4)] for v, i in zip(best.values, best.indices)]}
+    return [{"question": question, "prompt_tokens": len(prompt),
+             "top": [[tokenizer.decode([int(i)]), round(float(v), 4)] for v, i in zip(values, indices)]}
+            for question, prompt, values, indices in zip(questions, prompts, best.values, best.indices)]
 
 
 def sha256_of_weights(folder):
@@ -172,7 +179,7 @@ def make(args):
     model.to(device)
     model.eval()
     started = time.time()
-    rows = [top_tokens(model, tokenizer, question, device) for question in questions]
+    rows = [top_tokens(model, tokenizer, [question], device)[0] for question in questions]
     folder = weights
     if not os.path.isdir(folder):
         from huggingface_hub import snapshot_download
@@ -234,13 +241,16 @@ def loaded(folder):
 
 
 def first_tokens(folder, questions):
-    """A fingerprint's rows for some questions, from the weights in a folder."""
-    started, rows = time.time(), []
+    """A fingerprint's rows for some questions, from the weights in a folder. Those that are equally long run together:
+    weights larger than the memory are read from the disk again for every run."""
+    started, alike, rows = time.time(), {}, {}
     model, tokenizer = loaded(folder)
     for question in questions:
-        rows.append(top_tokens(model, tokenizer, question))
+        alike.setdefault(len(prompt_of(tokenizer, question)), []).append(question)
+    for same in alike.values():
+        rows.update((row["question"], row) for row in top_tokens(model, tokenizer, same))
         print("  %d of %d questions, %.0f s" % (len(rows), len(questions), time.time() - started), flush=True)
-    return rows
+    return [rows[question] for question in questions]
 
 
 def again(args):

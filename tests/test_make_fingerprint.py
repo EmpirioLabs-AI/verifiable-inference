@@ -79,12 +79,24 @@ class Made(unittest.TestCase):
                 own = os.path.join(folder, "questions.json")
                 with open(own, "w", encoding="utf-8") as handle:
                     json.dump(questions, handle)
-            rows = iter(answers)
+            given = dict(zip([row["question"] for row in ours.get("rows", [])], answers))
+
+            def length_of(_, question):
+                return [0] * (7 + len(question) % 3)
+
+            def run(_, tokenizer, same):
+                lengths = {len(length_of(tokenizer, question)) for question in same}
+                self.assertEqual((len(lengths), lengths & self.lengths), (1, set()))   # each length once, all of it together
+                self.lengths |= lengths
+                return [given[question] if command == "again" else {"question": question, "prompt_tokens": 9, "top": [["a", -0.5]]}
+                        for question in same]
+
+            self.lengths = set()
             with mock.patch.dict(sys.modules, packages), contextlib.redirect_stdout(printed), \
                     mock.patch.object(check_model, "FINGERPRINTS", fingerprints), \
                     mock.patch.object(make_fingerprint, "one_layer_at_a_time", lambda _: None), \
-                    mock.patch.object(make_fingerprint, "top_tokens", lambda model, tokenizer, question: (
-                        next(rows) if command == "again" else {"question": question, "prompt_tokens": 9, "top": [["a", -0.5]]})), \
+                    mock.patch.object(make_fingerprint, "prompt_of", length_of), \
+                    mock.patch.object(make_fingerprint, "top_tokens", run), \
                     mock.patch.object(check_transcription, "reference", lambda *_: answers):
                 try:
                     status = getattr(make_fingerprint, command)(argparse.Namespace(
