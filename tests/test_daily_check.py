@@ -470,6 +470,7 @@ class NewQuestions(Case):
         del old["new_questions"]
         self.assertEqual(self.met(old), self.without("new-worked-out"))
 
+    @unittest.skipUnless(os.path.isdir(os.path.join(os.path.dirname(check_model.FINGERPRINTS), ".github")), "a copy without the workflows")
     def test_a_day_with_every_model_fits_where_github_has_to_carry_it(self):
         """All that one job hands on may be 1 MB, counted with two bytes for each letter, and one value 128 KB. The result goes from
         job to job in four parts of 100,000 bytes. Here for as many models as the workflow has room for. The lists are those of

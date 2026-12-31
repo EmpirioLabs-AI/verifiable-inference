@@ -327,7 +327,8 @@ class MadeAgain(unittest.TestCase):
         def write(name, kind, revision):
             with open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as handle:
                 json.dump({"kind": kind, "revision": revision}, handle)
-        with tempfile.TemporaryDirectory() as folder:
+        outside = dict((name, value) for name, value in os.environ.items() if not name.startswith("GIT_"))   # a git hook sets these
+        with mock.patch.dict(os.environ, outside, clear=True), tempfile.TemporaryDirectory() as folder:
             git("init", "-q")
             for name, kind in (("a", "chat-first-token"), ("b", "chat-first-token"), ("c", "transcription"), ("d", "image")):
                 write(name, kind, 1)
