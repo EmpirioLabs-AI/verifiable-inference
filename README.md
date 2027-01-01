@@ -83,6 +83,8 @@ Each file names the public repository, the exact revision and the SHA-256 of the
 
 `muse-glimmer-1-5-30b`, `muse-glimmer-30b` and `qwen4-35b-a3b` begin nearly every answer with the same word. Their questions tell them from the other models, but not from a program that just knows that word. What they write after it does: check an answer of theirs, as below.
 
+The prompt of `muse-glimmer-1-5-30b` always holds the day, and how close the live model comes to the public weights changes a little with it, for all questions of a day together. So its limits come from 29 dates, not from one.
+
 **Made again by GitHub.** GitHub makes every chat fingerprint again from the public weights on its own servers and signs that it matches the file here. It does the same for `ace-step-1-5-xl`, `flux-2-klein-4b`, `lightonocr-3-4b`, `moss-image-turbo` and `whisper-large-v3-turbo`, and whenever one of these files is added or changed. For a chat model it also makes a cheaper copy, with the weights of its layers rounded to 4 bits, or to 3 where 4 are published, and signs only if that copy does not match. This command checks the signature, and with `--format json` it also prints the commit that ran and what it compared:
 
 ```bash

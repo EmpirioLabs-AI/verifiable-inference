@@ -34,9 +34,9 @@
   },
   "made_with": "plain transformers code on cpu",
   "limits": {
-    "average_gap": 0.07,
+    "average_gap": 0.09,
     "first_token": 0.8,
-    "tail_gap": 0.81,
+    "tail_gap": 1.22,
     "answer_gap": 0.3,
     "foreign_tokens": 0.04,
     "probability_gap": 0.155
