@@ -436,7 +436,7 @@ class NewQuestions(Case):
     def test_any_model_of_any_day_can_be_worked_out_again(self):
         self.failures = {"c-chat": 99}
         first, second = self.run_check(), dict(self.run_check(), run=8)
-        path = saved([verified(first, "2026-12-31T12:00:00Z", 7, "a"), verified(second, "2026-12-31T13:00:00Z", 8, "a")])
+        path = saved([verified(first, first["date"] + "T12:00:00Z", 7, "a"), verified(second, second["date"] + "T13:00:00Z", 8, "a")])
         for model in ("a-chat", "b-chat"):
             for run, result in ((7, first), (8, second), (None, second)):
                 told, asked = [], dc.unpacked(result["new"]["asked"])
